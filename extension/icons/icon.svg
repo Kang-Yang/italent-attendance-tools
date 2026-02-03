@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667eea"/>
+      <stop offset="100%" style="stop-color:#764ba2"/>
+    </linearGradient>
+  </defs>
+  <!-- 背景圆角矩形 -->
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#bg)"/>
+  <!-- 时钟外圈 -->
+  <circle cx="64" cy="64" r="36" fill="none" stroke="white" stroke-width="4"/>
+  <!-- 时钟刻度 -->
+  <line x1="64" y1="32" x2="64" y2="38" stroke="white" stroke-width="3" stroke-linecap="round"/>
+  <line x1="64" y1="90" x2="64" y2="96" stroke="white" stroke-width="3" stroke-linecap="round"/>
+  <line x1="32" y1="64" x2="38" y2="64" stroke="white" stroke-width="3" stroke-linecap="round"/>
+  <line x1="90" y1="64" x2="96" y2="64" stroke="white" stroke-width="3" stroke-linecap="round"/>
+  <!-- 时针 -->
+  <line x1="64" y1="64" x2="64" y2="44" stroke="white" stroke-width="4" stroke-linecap="round"/>
+  <!-- 分针 -->
+  <line x1="64" y1="64" x2="80" y2="64" stroke="white" stroke-width="3" stroke-linecap="round"/>
+  <!-- 中心点 -->
+  <circle cx="64" cy="64" r="4" fill="white"/>
+  <!-- 统计图标 -->
+  <rect x="85" y="75" width="8" height="20" rx="2" fill="#4ade80"/>
+  <rect x="97" y="65" width="8" height="30" rx="2" fill="#4ade80"/>
+  <rect x="109" y="55" width="8" height="40" rx="2" fill="#4ade80"/>
+</svg>

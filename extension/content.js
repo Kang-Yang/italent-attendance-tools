@@ -1,0 +1,286 @@
+/**
+ * iTalent 出勤统计 - Content Script
+ * 注入到 iTalent 页面执行的核心统计逻辑
+ */
+
+(async function iTalentAttendanceStats(config) {
+  // ========== 配置 ==========
+  const STANDARD_HOURS = config.standardHours || 9;
+  const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
+  const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
+
+  // ========== 节假日数据 ==========
+  const HOLIDAY_EVES = {
+    // 2025年
+    '2024-12-31': '元旦前',
+    '2025-01-27': '春节前',
+    '2025-04-03': '清明节前',
+    '2025-04-30': '劳动节前',
+    '2025-05-30': '端午节前',
+    '2025-09-30': '国庆节前',
+    '2025-10-05': '中秋节前',
+    // 2026年
+    '2025-12-31': '元旦前',
+    '2026-02-14': '春节前',
+    '2026-04-03': '清明节前',
+    '2026-04-30': '劳动节前',
+    '2026-06-18': '端午节前',
+    '2026-09-24': '中秋节前',
+    '2026-09-30': '国庆节前',
+  };
+
+  function isHolidayEve(dateStr) {
+    return HOLIDAY_EVES[dateStr] || null;
+  }
+
+  function getDailyStandardHours(dateStr) {
+    return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
+  }
+
+  const delay = ms => new Promise(r => setTimeout(r, ms));
+
+  // ========== 数据提取函数 ==========
+  function extractVisibleData() {
+    const text = document.body.innerText;
+    const lines = text.split('\n');
+    let records = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      const dateMatch = line.match(/^(\d{4}-\d{2}-\d{2})\s+(星期[一二三四五六日])$/);
+
+      if (dateMatch) {
+        let record = {
+          date: dateMatch[1],
+          weekday: dateMatch[2],
+          workHours: 0,
+          publicOutHours: 0,
+          publicOutTime: null,
+          firstCard: '--',
+          lastCard: '--'
+        };
+
+        let dataLines = [];
+        for (let j = i + 1; j < Math.min(i + 12, lines.length); j++) {
+          const nextLine = lines[j].trim();
+          if (nextLine.match(/^\d{4}-\d{2}-\d{2}\s+星期/)) break;
+          dataLines.push(nextLine);
+        }
+
+        const fullText = dataLines.join(' ');
+
+        const hoursMatch = fullText.match(/(\d+\.\d{2})\s+(正常|异常)/);
+        if (hoursMatch) {
+          record.workHours = parseFloat(hoursMatch[1]);
+        }
+
+        const cardMatch = fullText.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/g);
+        if (cardMatch && cardMatch.length >= 2) {
+          record.firstCard = cardMatch[0];
+          record.lastCard = cardMatch[1];
+        }
+
+        const publicOutMatch = fullText.match(/公出\s*(\d{2}:\d{2})-(\d{2}:\d{2})\s*\[已通过\]/g);
+        if (publicOutMatch) {
+          let totalPO = 0;
+          let poTimes = [];
+          publicOutMatch.forEach(po => {
+            const timeMatch = po.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+            if (timeMatch) {
+              const [sh, sm] = timeMatch[1].split(':').map(Number);
+              const [eh, em] = timeMatch[2].split(':').map(Number);
+              const hours = (eh * 60 + em - sh * 60 - sm) / 60;
+              totalPO += hours;
+              poTimes.push(`${timeMatch[1]}-${timeMatch[2]}`);
+            }
+          });
+          record.publicOutHours = totalPO;
+          record.publicOutTime = poTimes.join(', ');
+        }
+
+        records.push(record);
+      }
+    }
+    return records;
+  }
+
+  // ========== 分页控制 ==========
+  function clickFirstPage() {
+    const btn = document.querySelector('a[data-index="1"]');
+    if (btn) { btn.click(); return true; }
+    return false;
+  }
+
+  function clickNextPage() {
+    const btn = document.querySelector('a.paging__btn__next:not(.disabled)');
+    if (btn) { btn.click(); return true; }
+    return false;
+  }
+
+  function getTotalPages() {
+    const m = document.body.innerText.match(/共(\d+)页/);
+    return m ? parseInt(m[1]) : 1;
+  }
+
+  function getTotalRecords() {
+    const m = document.body.innerText.match(/共(\d+)条/);
+    return m ? parseInt(m[1]) : 0;
+  }
+
+  // ========== 虚拟滚动控制 ==========
+  function getFixedDataTable() {
+    return document.querySelector('.fixedDataTableLayout_main, .public_fixedDataTable_main');
+  }
+
+  function simulateWheel(element, deltaY) {
+    element.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: deltaY,
+      deltaMode: 0,
+      bubbles: true,
+      cancelable: true
+    }));
+  }
+
+  // ========== 主逻辑 ==========
+  const totalRecords = getTotalRecords();
+  const totalPages = getTotalPages();
+  const fixedTable = getFixedDataTable();
+
+  const useVirtualScroll = totalPages === 1 && totalRecords > 20 && fixedTable;
+
+  const allRecordsMap = new Map();
+
+  if (useVirtualScroll) {
+    // 虚拟滚动模式
+    for (let i = 0; i < 50; i++) {
+      simulateWheel(fixedTable, -500);
+      await delay(30);
+    }
+    await delay(500);
+
+    extractVisibleData().forEach(r => allRecordsMap.set(r.date, r));
+
+    let prevSize = 0;
+    let noChangeCount = 0;
+
+    for (let scroll = 0; scroll < 100; scroll++) {
+      simulateWheel(fixedTable, 100);
+      await delay(80);
+
+      extractVisibleData().forEach(r => {
+        if (!allRecordsMap.has(r.date)) {
+          allRecordsMap.set(r.date, r);
+        }
+      });
+
+      if (allRecordsMap.size === prevSize) {
+        noChangeCount++;
+        if (noChangeCount > 10) break;
+      } else {
+        noChangeCount = 0;
+        prevSize = allRecordsMap.size;
+      }
+    }
+
+  } else {
+    // 分页模式
+    clickFirstPage();
+    await delay(800);
+
+    extractVisibleData().forEach(r => allRecordsMap.set(r.date, r));
+
+    for (let page = 2; page <= totalPages; page++) {
+      if (clickNextPage()) {
+        await delay(1000);
+        extractVisibleData().forEach(r => {
+          if (!allRecordsMap.has(r.date)) {
+            allRecordsMap.set(r.date, r);
+          }
+        });
+      }
+    }
+  }
+
+  // ========== 数据整理 ==========
+  const uniqueRecords = Array.from(allRecordsMap.values())
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  // ========== 统计计算 ==========
+  const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
+  const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
+  const grandTotal = totalWorkHours + totalPublicOutHours;
+
+  const workDays = uniqueRecords.filter(r => r.workHours > 0).length;
+  const publicOutDays = uniqueRecords.filter(r => r.publicOutHours > 0).length;
+  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0).length;
+
+  const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
+
+  const dateRange = uniqueRecords.length > 0
+    ? `${uniqueRecords[0].date} ~ ${uniqueRecords[uniqueRecords.length - 1].date}`
+    : '无数据';
+
+  // ========== 富余时间计算 ==========
+  let totalSurplus = 0;
+  let totalDeficit = 0;
+  let totalExpectedHours = 0;
+  const dailyDetails = [];
+  let holidayEveDays = [];
+
+  uniqueRecords.forEach(r => {
+    const dailyTotal = r.workHours + r.publicOutHours;
+    if (dailyTotal > 0) {
+      const holidayEve = isHolidayEve(r.date);
+      const dailyStandard = getDailyStandardHours(r.date);
+      const diff = dailyTotal - dailyStandard;
+      const surplus = diff >= 0 ? diff : 0;
+      const deficit = diff < 0 ? Math.abs(diff) : 0;
+
+      totalSurplus += surplus;
+      totalDeficit += deficit;
+      totalExpectedHours += dailyStandard;
+
+      if (holidayEve) {
+        holidayEveDays.push({ date: r.date, name: holidayEve });
+      }
+
+      dailyDetails.push({
+        ...r,
+        dailyTotal,
+        dailyStandard,
+        holidayEve,
+        surplus,
+        deficit
+      });
+    }
+  });
+
+  const netSurplus = totalSurplus - totalDeficit;
+
+  // ========== 返回结果 ==========
+  return {
+    config: {
+      standardHoursPerDay: STANDARD_HOURS,
+      holidayEveStandardHours: HOLIDAY_EVE_STANDARD,
+      earlyLeaveHours: EARLY_LEAVE_HOURS
+    },
+    summary: {
+      dateRange,
+      totalRecords: uniqueRecords.length,
+      workDays,
+      publicOutDays,
+      totalActiveDays,
+      workHours: totalWorkHours.toFixed(2),
+      publicOutHours: totalPublicOutHours.toFixed(2),
+      grandTotalHours: grandTotal.toFixed(2),
+      avgHoursPerDay: avgHours.toFixed(2),
+      expectedHours: totalExpectedHours.toFixed(2),
+      totalSurplus: totalSurplus.toFixed(2),
+      totalDeficit: totalDeficit.toFixed(2),
+      netSurplus: netSurplus.toFixed(2),
+      holidayEveDays: holidayEveDays
+    },
+    records: dailyDetails
+  };
+
+})(INJECTED_CONFIG);

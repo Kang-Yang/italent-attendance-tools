@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "iTalent 出勤统计",
+  "version": "1.0.0",
+  "description": "统计 iTalent 系统出勤时长，支持打卡、公出、富余时间计算",
+  "author": "Coast",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "iTalent 出勤统计"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.italent.cn/*"
+  ]
+}
