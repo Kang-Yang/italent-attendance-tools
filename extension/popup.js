@@ -229,6 +229,7 @@ copyBtn.addEventListener('click', () => {
 
 打卡出勤: ${summary.workDays} 天 / ${summary.workHours} 小时
 公出:     ${summary.publicOutDays} 天 / ${summary.publicOutHours} 小时
+出差:     ${summary.businessTripDays} 天 / ${summary.businessTripHours} 小时
 总工时:   ${summary.grandTotalHours} 小时
 
 标准工时: ${config.standardHoursPerDay} 小时/天
@@ -388,13 +389,32 @@ async function executeAttendanceStats(config) {
         tags.push('公出');
       }
 
+      // 出差时长
+      let businessTripHours = 0;
+      let businessTripTime = null;
+      const businessTripMatch = remark.match(/出差\s*(\d{2}:\d{2})-(\d{2}:\d{2})\s*\[已通过\]/g);
+      if (businessTripMatch) {
+        let btTimes = [];
+        businessTripMatch.forEach(bt => {
+          const tm = bt.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+          if (tm) {
+            const [sh, sm] = tm[1].split(':').map(Number);
+            const [eh, em] = tm[2].split(':').map(Number);
+            businessTripHours += (eh * 60 + em - sh * 60 - sm) / 60;
+            btTimes.push(`${tm[1]}-${tm[2]}`);
+          }
+        });
+        businessTripTime = btTimes.join(', ');
+        tags.push('出差');
+      }
+
       // 补签（从补签状态列或备注中识别）
       if (hasSignFix || /补签.*\[已通过\]/.test(remark)) {
         tags.push('补签');
       }
 
-      // 出差
-      if (/出差.*\[已通过\]/.test(remark)) {
+      // 出差标签（无时间段的出差，仅当上面未匹配到带时间段的出差时）
+      if (businessTripHours === 0 && /出差.*\[已通过\]/.test(remark)) {
         tags.push('出差');
       }
 
@@ -415,6 +435,8 @@ async function executeAttendanceStats(config) {
         workHours,
         publicOutHours,
         publicOutTime,
+        businessTripHours,
+        businessTripTime,
         firstCard,
         lastCard,
         tags
@@ -442,7 +464,7 @@ async function executeAttendanceStats(config) {
       const dateMatch = line.match(/^(\d{4}-\d{2}-\d{2})\s+(星期[一二三四五六日])$/);
 
       if (dateMatch) {
-        let record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, publicOutHours: 0, publicOutTime: null, firstCard: '--', lastCard: '--', tags: [] };
+        let record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, publicOutHours: 0, publicOutTime: null, businessTripHours: 0, businessTripTime: null, firstCard: '--', lastCard: '--', tags: [] };
 
         let dataLines = [];
         for (let j = i + 1; j < Math.min(i + 12, lines.length); j++) {
@@ -475,13 +497,31 @@ async function executeAttendanceStats(config) {
           record.tags.push('公出');
         }
 
+        // 出差时长
+        const businessTripMatch = fullText.match(/出差\s*(\d{2}:\d{2})-(\d{2}:\d{2})\s*\[已通过\]/g);
+        if (businessTripMatch) {
+          let totalBT = 0, btTimes = [];
+          businessTripMatch.forEach(bt => {
+            const tm = bt.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+            if (tm) {
+              const [sh, sm] = tm[1].split(':').map(Number);
+              const [eh, em] = tm[2].split(':').map(Number);
+              totalBT += (eh * 60 + em - sh * 60 - sm) / 60;
+              btTimes.push(`${tm[1]}-${tm[2]}`);
+            }
+          });
+          record.businessTripHours = totalBT;
+          record.businessTripTime = btTimes.join(', ');
+          record.tags.push('出差');
+        }
+
         // 补签
         if (/补签.*\[已通过\]/.test(fullText) || /通过/.test(fullText)) {
           record.tags.push('补签');
         }
 
-        // 出差
-        if (/出差.*\[已通过\]/.test(fullText)) {
+        // 出差标签（无时间段的出差，仅当上面未匹配到带时间段的出差时）
+        if (record.businessTripHours === 0 && /出差.*\[已通过\]/.test(fullText)) {
           record.tags.push('出差');
         }
 
@@ -647,10 +687,12 @@ async function executeAttendanceStats(config) {
 
   const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
   const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
-  const grandTotal = totalWorkHours + totalPublicOutHours;
+  const totalBusinessTripHours = uniqueRecords.reduce((s, r) => s + (r.businessTripHours || 0), 0);
+  const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours;
   const workDays = uniqueRecords.filter(r => r.workHours > 0).length;
   const publicOutDays = uniqueRecords.filter(r => r.publicOutHours > 0).length;
-  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0).length;
+  const businessTripDays = uniqueRecords.filter(r => (r.businessTripHours || 0) > 0).length;
+  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0 || (r.businessTripHours || 0) > 0).length;
   const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
   const dateRange = uniqueRecords.length > 0 ? `${uniqueRecords[0].date} ~ ${uniqueRecords[uniqueRecords.length - 1].date}` : '无数据';
 
@@ -659,7 +701,7 @@ async function executeAttendanceStats(config) {
   let holidayEveDays = [];
 
   uniqueRecords.forEach(r => {
-    const dailyTotal = r.workHours + r.publicOutHours;
+    const dailyTotal = r.workHours + r.publicOutHours + (r.businessTripHours || 0);
     if (dailyTotal > 0) {
       const holidayEve = isHolidayEve(r.date);
       const dailyStandard = getDailyStandardHours(r.date);
@@ -677,8 +719,9 @@ async function executeAttendanceStats(config) {
   return {
     config: { standardHoursPerDay: STANDARD_HOURS, holidayEveStandardHours: HOLIDAY_EVE_STANDARD, earlyLeaveHours: EARLY_LEAVE_HOURS },
     summary: {
-      dateRange, totalRecords: uniqueRecords.length, workDays, publicOutDays, totalActiveDays,
+      dateRange, totalRecords: uniqueRecords.length, workDays, publicOutDays, businessTripDays, totalActiveDays,
       workHours: totalWorkHours.toFixed(2), publicOutHours: totalPublicOutHours.toFixed(2),
+      businessTripHours: totalBusinessTripHours.toFixed(2),
       grandTotalHours: grandTotal.toFixed(2), avgHoursPerDay: avgHours.toFixed(2),
       expectedHours: totalExpectedHours.toFixed(2), totalSurplus: totalSurplus.toFixed(2),
       totalDeficit: totalDeficit.toFixed(2), netSurplus: netSurplus.toFixed(2), holidayEveDays

@@ -56,6 +56,8 @@
           workHours: 0,
           publicOutHours: 0,
           publicOutTime: null,
+          businessTripHours: 0,
+          businessTripTime: null,
           firstCard: '--',
           lastCard: '--'
         };
@@ -96,6 +98,25 @@
           });
           record.publicOutHours = totalPO;
           record.publicOutTime = poTimes.join(', ');
+        }
+
+        // 提取出差时长（支持多段出差）
+        const businessTripMatch = fullText.match(/出差\s*(\d{2}:\d{2})-(\d{2}:\d{2})\s*\[已通过\]/g);
+        if (businessTripMatch) {
+          let totalBT = 0;
+          let btTimes = [];
+          businessTripMatch.forEach(bt => {
+            const timeMatch = bt.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+            if (timeMatch) {
+              const [sh, sm] = timeMatch[1].split(':').map(Number);
+              const [eh, em] = timeMatch[2].split(':').map(Number);
+              const hours = (eh * 60 + em - sh * 60 - sm) / 60;
+              totalBT += hours;
+              btTimes.push(`${timeMatch[1]}-${timeMatch[2]}`);
+            }
+          });
+          record.businessTripHours = totalBT;
+          record.businessTripTime = btTimes.join(', ');
         }
 
         records.push(record);
@@ -208,11 +229,13 @@
   // ========== 统计计算 ==========
   const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
   const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
-  const grandTotal = totalWorkHours + totalPublicOutHours;
+  const totalBusinessTripHours = uniqueRecords.reduce((s, r) => s + r.businessTripHours, 0);
+  const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours;
 
   const workDays = uniqueRecords.filter(r => r.workHours > 0).length;
   const publicOutDays = uniqueRecords.filter(r => r.publicOutHours > 0).length;
-  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0).length;
+  const businessTripDays = uniqueRecords.filter(r => r.businessTripHours > 0).length;
+  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0 || r.businessTripHours > 0).length;
 
   const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
 
@@ -228,7 +251,7 @@
   let holidayEveDays = [];
 
   uniqueRecords.forEach(r => {
-    const dailyTotal = r.workHours + r.publicOutHours;
+    const dailyTotal = r.workHours + r.publicOutHours + r.businessTripHours;
     if (dailyTotal > 0) {
       const holidayEve = isHolidayEve(r.date);
       const dailyStandard = getDailyStandardHours(r.date);
@@ -269,9 +292,11 @@
       totalRecords: uniqueRecords.length,
       workDays,
       publicOutDays,
+      businessTripDays,
       totalActiveDays,
       workHours: totalWorkHours.toFixed(2),
       publicOutHours: totalPublicOutHours.toFixed(2),
+      businessTripHours: totalBusinessTripHours.toFixed(2),
       grandTotalHours: grandTotal.toFixed(2),
       avgHoursPerDay: avgHours.toFixed(2),
       expectedHours: totalExpectedHours.toFixed(2),
