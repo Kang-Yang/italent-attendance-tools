@@ -34,3 +34,6 @@ __pycache__/
 
 # Claude 技能缓存
 .claude/skills/*/scripts/__pycache__/
+
+# 代码索引缓存
+.code-abyss/

@@ -10,7 +10,9 @@ const resultCard = document.getElementById('resultCard');
 const settingsCard = document.getElementById('settingsCard');
 const standardHoursInput = document.getElementById('standardHours');
 const earlyLeaveHoursInput = document.getElementById('earlyLeaveHours');
+const includeTodayCheckbox = document.getElementById('includeToday');
 const copyBtn = document.getElementById('copyBtn');
+const startBtnContent = startBtn.innerHTML;
 
 // 结果显示元素
 const totalHoursEl = document.getElementById('totalHours');
@@ -25,24 +27,46 @@ let lastResult = null;
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
   try {
-    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours']);
-    if (saved.standardHours) standardHoursInput.value = saved.standardHours;
-    if (saved.earlyLeaveHours) earlyLeaveHoursInput.value = saved.earlyLeaveHours;
+    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'includeToday']);
+    if (saved.standardHours !== undefined) standardHoursInput.value = saved.standardHours;
+    if (saved.earlyLeaveHours !== undefined) earlyLeaveHoursInput.value = saved.earlyLeaveHours;
+    includeTodayCheckbox.checked = saved.includeToday === true;
   } catch (e) {
     console.log('加载设置失败:', e);
   }
 });
 
+[standardHoursInput, earlyLeaveHoursInput].forEach(input => {
+  input.addEventListener('input', saveSettings);
+});
+includeTodayCheckbox.addEventListener('change', saveSettings);
+
 // 保存设置
 async function saveSettings() {
   try {
     await chrome.storage.local.set({
-      standardHours: parseInt(standardHoursInput.value),
-      earlyLeaveHours: parseInt(earlyLeaveHoursInput.value)
+      standardHours: getNumberInputValue(standardHoursInput, 9),
+      earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+      includeToday: includeTodayCheckbox.checked
     });
   } catch (e) {
     console.log('保存设置失败:', e);
   }
+}
+
+function isAllowedITalentUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' &&
+      (parsed.hostname === 'italent.cn' || parsed.hostname.endsWith('.italent.cn'));
+  } catch (e) {
+    return false;
+  }
+}
+
+function getNumberInputValue(input, fallback) {
+  const value = parseFloat(input.value);
+  return Number.isFinite(value) ? value : fallback;
 }
 
 // 显示状态
@@ -64,8 +88,9 @@ startBtn.addEventListener('click', async () => {
 
   // 获取配置
   const config = {
-    standardHours: parseInt(standardHoursInput.value) || 9,
-    earlyLeaveHours: parseInt(earlyLeaveHoursInput.value) || 2
+    standardHours: getNumberInputValue(standardHoursInput, 9),
+    earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+    includeToday: includeTodayCheckbox.checked
   };
 
   // 更新按钮状态
@@ -79,10 +104,8 @@ startBtn.addEventListener('click', async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
     // 检查是否在 iTalent 页面
-    if (!tab.url || !tab.url.includes('italent.cn')) {
+    if (!tab.url || !isAllowedITalentUrl(tab.url)) {
       showStatus('请先打开 iTalent 出勤页面', 'error');
-      startBtn.disabled = false;
-      startBtn.textContent = '开始统计';
       return;
     }
 
@@ -112,13 +135,11 @@ startBtn.addEventListener('click', async () => {
   } catch (error) {
     console.error('统计错误:', error);
     showStatus(`错误: ${error.message}`, 'error');
+  } finally {
+    // 恢复按钮状态
+    startBtn.disabled = false;
+    startBtn.innerHTML = startBtnContent;
   }
-
-  // 恢复按钮状态
-  startBtn.disabled = false;
-  startBtn.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-    <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
-  </svg>开始统计`;
 });
 
 // 小时转换为 "Xh Ym" 格式
@@ -225,7 +246,7 @@ copyBtn.addEventListener('click', () => {
   let report = `出勤统计报告
 =====================================
 统计周期: ${summary.dateRange}
-工作天数: ${summary.totalActiveDays} 天
+出勤天数: ${summary.totalActiveDays} 天
 
 打卡出勤: ${summary.workDays} 天 / ${summary.workHours} 小时
 公出:     ${summary.publicOutDays} 天 / ${summary.publicOutHours} 小时
@@ -233,6 +254,7 @@ copyBtn.addEventListener('click', () => {
 总工时:   ${summary.grandTotalHours} 小时
 
 标准工时: ${config.standardHoursPerDay} 小时/天
+统计今天: ${config.includeToday ? '是' : '否'}
 应工时:   ${summary.expectedHours} 小时
 净富余:   ${parseFloat(summary.netSurplus) >= 0 ? '+' : ''}${summary.netSurplus} 小时
 =====================================
@@ -263,6 +285,7 @@ copyBtn.addEventListener('click', () => {
 async function executeAttendanceStats(config) {
   const STANDARD_HOURS = config.standardHours || 9;
   const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
+  const INCLUDE_TODAY = config.includeToday === true;
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
   const HOLIDAY_EVES = {
@@ -275,6 +298,13 @@ async function executeAttendanceStats(config) {
 
   function isHolidayEve(dateStr) { return HOLIDAY_EVES[dateStr] || null; }
   function getDailyStandardHours(dateStr) { return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS; }
+  function getTodayDateString() {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
 
   const delay = ms => new Promise(r => setTimeout(r, ms));
 
@@ -683,7 +713,10 @@ async function executeAttendanceStats(config) {
     }
   }
 
-  const uniqueRecords = Array.from(allRecordsMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const todayDate = getTodayDateString();
+  const uniqueRecords = Array.from(allRecordsMap.values())
+    .filter(r => INCLUDE_TODAY || r.date !== todayDate)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
   const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
@@ -717,7 +750,12 @@ async function executeAttendanceStats(config) {
   const netSurplus = totalSurplus - totalDeficit;
 
   return {
-    config: { standardHoursPerDay: STANDARD_HOURS, holidayEveStandardHours: HOLIDAY_EVE_STANDARD, earlyLeaveHours: EARLY_LEAVE_HOURS },
+    config: {
+      standardHoursPerDay: STANDARD_HOURS,
+      holidayEveStandardHours: HOLIDAY_EVE_STANDARD,
+      earlyLeaveHours: EARLY_LEAVE_HOURS,
+      includeToday: INCLUDE_TODAY
+    },
     summary: {
       dateRange, totalRecords: uniqueRecords.length, workDays, publicOutDays, businessTripDays, totalActiveDays,
       workHours: totalWorkHours.toFixed(2), publicOutHours: totalPublicOutHours.toFixed(2),

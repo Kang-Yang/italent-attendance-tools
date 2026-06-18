@@ -24,6 +24,6 @@
     "storage"
   ],
   "host_permissions": [
-    "*://*.italent.cn/*"
+    "https://*.italent.cn/*"
   ]
 }

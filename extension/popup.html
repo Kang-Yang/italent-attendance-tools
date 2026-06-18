@@ -89,10 +89,10 @@
       backdrop-filter: blur(10px);
     }
 
-    .header-icon svg {
-      width: 24px;
-      height: 24px;
-      fill: #fff;
+    .header-icon img {
+      width: 28px;
+      height: 28px;
+      display: block;
     }
 
     .header-text h1 {
@@ -196,6 +196,13 @@
       font-size: 12px;
       color: var(--text-muted);
       margin-left: 4px;
+    }
+
+    .setting-checkbox {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--primary-color);
+      cursor: pointer;
     }
 
     /* ========== 按钮样式 ========== */
@@ -534,9 +541,7 @@
   <div class="header">
     <div class="header-content">
       <div class="header-icon">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
+        <img src="icons/icon48.png" alt="">
       </div>
       <div class="header-text">
         <h1>iTalent 出勤统计</h1>
@@ -562,7 +567,7 @@
           每日标准工时
         </span>
         <div>
-          <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24">
+          <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24" step="0.25">
           <span class="setting-unit">小时</span>
         </div>
       </div>
@@ -574,10 +579,19 @@
           节前可提前
         </span>
         <div>
-          <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8">
+          <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8" step="0.25">
           <span class="setting-unit">小时</span>
         </div>
       </div>
+      <label class="setting-row" for="includeToday">
+        <span class="setting-label">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zm-3.5-9.5l-5 5-2-2L7 14l3.5 3.5L17 11l-1.5-1.5z"/>
+          </svg>
+          是否统计今天出勤数据
+        </span>
+        <input type="checkbox" class="setting-checkbox" id="includeToday">
+      </label>
     </div>
 
     <!-- 操作卡片 -->
@@ -617,7 +631,7 @@
             </svg>
           </div>
           <div class="stat-value" id="workDays">--</div>
-          <div class="stat-label">工作天数</div>
+          <div class="stat-label">出勤天数</div>
         </div>
         <div class="stat-card">
           <div class="stat-icon">
