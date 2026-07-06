@@ -65,15 +65,21 @@
       font-size: 18px;
     }
 
-    ul {
+    .changelog-items {
       margin: 0;
       padding-left: 20px;
       color: var(--text-secondary);
       font-size: 14px;
     }
 
-    li + li {
+    .changelog-items li + li {
       margin-top: 6px;
+    }
+
+    .error-message {
+      margin: 0;
+      color: #ef4444;
+      font-size: 14px;
     }
 
     .footer {
@@ -86,35 +92,12 @@
 <body>
   <main>
     <h1>更新日志</h1>
-    <p class="subtitle">iTalent 出勤统计扩展版本记录</p>
-
-    <section>
-      <h2>v1.0.1 (2026-07-06)</h2>
-      <ul>
-        <li>默认优先通过接口读取考勤数据，失败时回退页面采集</li>
-        <li>支持自动统计本月，也可切换为页面当前筛选</li>
-        <li>复制报告显示统计月份、日期范围和数据来源</li>
-        <li>扁平化扩展目录结构</li>
-      </ul>
-    </section>
-
-    <section>
-      <h2>v1.0.0 (2026-02-03)</h2>
-      <ul>
-        <li>首次发布</li>
-        <li>支持打卡工时统计</li>
-        <li>支持公出工时统计</li>
-        <li>支持富余时间计算</li>
-        <li>支持节假日前规则</li>
-        <li>支持出勤类型标签（公出/补签/请假/出差/加班）</li>
-        <li>按列名动态解析，兼容不同列顺序</li>
-        <li>支持复制报告</li>
-        <li>支持分页和虚拟滚动模式</li>
-        <li>现代化 UI 设计</li>
-      </ul>
-    </section>
+    <p class="subtitle" id="changelogSubtitle">iTalent 出勤统计扩展版本记录</p>
+    <div id="changelogContent">正在加载更新日志...</div>
 
     <div class="footer">当前版本以 manifest.json 为准。</div>
   </main>
+  <script src="src/changelog.js"></script>
+  <script src="src/changelog-page.js"></script>
 </body>
 </html>

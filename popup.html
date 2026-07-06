@@ -640,13 +640,35 @@
     }
 
     .release-list {
-      padding-left: 18px;
+      display: grid;
+      gap: 14px;
       color: var(--text-secondary);
       font-size: 13px;
     }
 
-    .release-list li + li {
-      margin-top: 8px;
+    .release-section {
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .release-section:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .release-version {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: var(--text-primary);
+    }
+
+    .release-items {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    .release-items li + li {
+      margin-top: 6px;
     }
 
     .modal-actions {
@@ -820,7 +842,7 @@
     <div class="modal">
       <div class="modal-header">
         <div>
-          <div class="modal-title" id="changelogTitle">更新内容</div>
+          <div class="modal-title" id="changelogTitle">更新日志</div>
           <div class="modal-subtitle" id="changelogVersion">已更新至 v--</div>
         </div>
         <button type="button" class="icon-button" id="closeChangelogBtn" aria-label="关闭">
@@ -830,7 +852,7 @@
         </button>
       </div>
       <div class="modal-body">
-        <ul class="release-list" id="releaseList"></ul>
+        <div class="release-list" id="releaseList"></div>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="closeChangelogAction">关闭</button>
@@ -839,6 +861,7 @@
     </div>
   </div>
 
+  <script src="src/changelog.js"></script>
   <script src="src/popup.js"></script>
 </body>
 </html>

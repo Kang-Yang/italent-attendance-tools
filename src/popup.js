@@ -33,13 +33,6 @@ const detailListEl = document.getElementById('detailList');
 // 存储统计结果
 let lastResult = null;
 
-const RELEASE_NOTES = [
-  '默认优先通过接口读取考勤数据，失败时回退页面采集',
-  '支持自动统计本月，也可切换为页面当前筛选',
-  '复制报告显示统计月份、日期范围和数据来源',
-  '整理扩展目录结构，新增独立更新日志'
-];
-
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
   try {
@@ -63,11 +56,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 autoCurrentMonthCheckbox.addEventListener('change', saveSettings);
 includeTodayCheckbox.addEventListener('change', saveSettings);
 
-if (changelogLink) {
-  changelogLink.addEventListener('click', () => {
-    openChangelogModal();
-  });
-}
+if (changelogLink) changelogLink.addEventListener('click', openChangelogModal);
 
 if (closeChangelogBtn) closeChangelogBtn.addEventListener('click', closeChangelogModal);
 if (closeChangelogAction) closeChangelogAction.addEventListener('click', closeChangelogModal);
@@ -88,24 +77,36 @@ document.addEventListener('keydown', event => {
   }
 });
 
-function openChangelogModal() {
+async function openChangelogModal() {
   if (!changelogModal) return;
 
-  const version = chrome.runtime && chrome.runtime.getManifest
-    ? chrome.runtime.getManifest().version
-    : '--';
-  if (changelogVersion) changelogVersion.textContent = `已更新至 v${version}`;
+  const changelogApi = window.ITALENT_ATTENDANCE_CHANGELOG;
+  const version = changelogApi
+    ? changelogApi.getCurrentVersion()
+    : chrome.runtime && chrome.runtime.getManifest
+      ? chrome.runtime.getManifest().version
+      : '--';
+  if (changelogVersion) changelogVersion.textContent = `全部版本记录 · 当前 v${version}`;
   if (releaseList) {
-    releaseList.innerHTML = '';
-    RELEASE_NOTES.forEach(note => {
-      const item = document.createElement('li');
-      item.textContent = note;
-      releaseList.appendChild(item);
-    });
+    releaseList.textContent = '正在加载更新日志...';
   }
 
   changelogModal.classList.remove('hidden');
   if (closeChangelogBtn) closeChangelogBtn.focus();
+
+  if (!releaseList || !changelogApi) return;
+
+  try {
+    const entries = await changelogApi.loadEntries();
+    changelogApi.renderEntries(releaseList, entries, {
+      headingTag: 'h3',
+      sectionClass: 'release-section',
+      headingClass: 'release-version',
+      listClass: 'release-items'
+    });
+  } catch (error) {
+    releaseList.textContent = error.message || '更新日志读取失败';
+  }
 }
 
 function closeChangelogModal() {

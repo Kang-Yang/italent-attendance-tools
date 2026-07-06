@@ -123,6 +123,8 @@ italent-attendance-tools/
 ├── changelog.html     # 扩展内更新日志页面
 ├── CHANGELOG.md       # 更新日志
 ├── src/               # 扩展脚本
+│   ├── changelog.js   # 更新日志读取和渲染
+│   ├── changelog-page.js # 完整更新日志页面逻辑
 │   ├── popup.js       # 交互逻辑 + 统计核心
 │   └── content.js     # 内容脚本（备用）
 └── icons/             # 扩展图标
@@ -141,7 +143,7 @@ italent-attendance-tools/
 
 ## 📝 更新日志
 
-在扩展页脚点击「更新日志」可查看内置更新日志页面；源码版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+在扩展页脚点击「更新日志」可查看所有版本记录；弹窗和完整更新日志页面均读取 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
