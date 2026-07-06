@@ -120,6 +120,7 @@ A: 目前需要修改 `src/popup.js` 文件中的 `HOLIDAY_EVES` 对象。
 italent-attendance-tools/
 ├── manifest.json      # 扩展配置文件
 ├── popup.html         # 弹出界面
+├── changelog.html     # 扩展内更新日志页面
 ├── CHANGELOG.md       # 更新日志
 ├── src/               # 扩展脚本
 │   ├── popup.js       # 交互逻辑 + 统计核心
@@ -140,7 +141,7 @@ italent-attendance-tools/
 
 ## 📝 更新日志
 
-查看 [CHANGELOG.md](CHANGELOG.md)。
+在扩展页脚点击「更新日志」可查看内置更新日志页面；源码版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 

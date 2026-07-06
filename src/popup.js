@@ -78,7 +78,7 @@ if (changelogModal) {
 }
 if (openFullChangelogBtn) {
   openFullChangelogBtn.addEventListener('click', () => {
-    const changelogUrl = chrome.runtime.getURL('CHANGELOG.md');
+    const changelogUrl = chrome.runtime.getURL('changelog.html');
     chrome.tabs.create({ url: changelogUrl });
   });
 }
