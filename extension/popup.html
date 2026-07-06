@@ -150,7 +150,9 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 0;
+      min-height: 48px;
+      padding: 6px 0;
+      gap: 12px;
     }
 
     .setting-row + .setting-row {
@@ -163,6 +165,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      min-height: 36px;
+      flex: 1;
     }
 
     .setting-label svg {
@@ -192,6 +196,15 @@
       background: var(--bg-card);
     }
 
+    .setting-control,
+    .setting-row > div {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-height: 36px;
+      gap: 8px;
+    }
+
     .setting-unit {
       font-size: 12px;
       color: var(--text-muted);
@@ -201,8 +214,10 @@
     .setting-checkbox {
       width: 18px;
       height: 18px;
+      margin: 0;
       accent-color: var(--primary-color);
       cursor: pointer;
+      flex: 0 0 auto;
     }
 
     /* ========== 按钮样式 ========== */
@@ -583,6 +598,18 @@
           <span class="setting-unit">小时</span>
         </div>
       </div>
+      <label class="setting-row" for="autoCurrentMonth">
+        <span class="setting-label">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7v-5z"/>
+          </svg>
+          自动选择本月
+        </span>
+        <div class="setting-control">
+          <span class="setting-unit">本月</span>
+          <input type="checkbox" class="setting-checkbox" id="autoCurrentMonth" checked>
+        </div>
+      </label>
       <label class="setting-row" for="includeToday">
         <span class="setting-label">
           <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -673,7 +700,7 @@
   </div>
 
   <div class="footer">
-    Made with ❤️ by <a href="#">Coast</a> · v1.0.0
+    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span>
   </div>
 
   <script src="popup.js"></script>

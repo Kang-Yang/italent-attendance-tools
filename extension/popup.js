@@ -10,8 +10,10 @@ const resultCard = document.getElementById('resultCard');
 const settingsCard = document.getElementById('settingsCard');
 const standardHoursInput = document.getElementById('standardHours');
 const earlyLeaveHoursInput = document.getElementById('earlyLeaveHours');
+const autoCurrentMonthCheckbox = document.getElementById('autoCurrentMonth');
 const includeTodayCheckbox = document.getElementById('includeToday');
 const copyBtn = document.getElementById('copyBtn');
+const versionText = document.getElementById('versionText');
 const startBtnContent = startBtn.innerHTML;
 
 // 结果显示元素
@@ -27,9 +29,14 @@ let lastResult = null;
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
   try {
-    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'includeToday']);
+    if (versionText && chrome.runtime && chrome.runtime.getManifest) {
+      versionText.textContent = `v${chrome.runtime.getManifest().version}`;
+    }
+
+    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'autoCurrentMonth', 'includeToday']);
     if (saved.standardHours !== undefined) standardHoursInput.value = saved.standardHours;
     if (saved.earlyLeaveHours !== undefined) earlyLeaveHoursInput.value = saved.earlyLeaveHours;
+    autoCurrentMonthCheckbox.checked = saved.autoCurrentMonth !== false;
     includeTodayCheckbox.checked = saved.includeToday === true;
   } catch (e) {
     console.log('加载设置失败:', e);
@@ -39,6 +46,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 [standardHoursInput, earlyLeaveHoursInput].forEach(input => {
   input.addEventListener('input', saveSettings);
 });
+autoCurrentMonthCheckbox.addEventListener('change', saveSettings);
 includeTodayCheckbox.addEventListener('change', saveSettings);
 
 // 保存设置
@@ -47,6 +55,7 @@ async function saveSettings() {
     await chrome.storage.local.set({
       standardHours: getNumberInputValue(standardHoursInput, 9),
       earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+      autoCurrentMonth: autoCurrentMonthCheckbox.checked,
       includeToday: includeTodayCheckbox.checked
     });
   } catch (e) {
@@ -90,6 +99,7 @@ startBtn.addEventListener('click', async () => {
   const config = {
     standardHours: getNumberInputValue(standardHoursInput, 9),
     earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+    autoCurrentMonth: autoCurrentMonthCheckbox.checked,
     includeToday: includeTodayCheckbox.checked
   };
 
@@ -123,10 +133,16 @@ startBtn.addEventListener('click', async () => {
       if (result.error === 'MISSING_COLUMNS') {
         const missingCols = result.missing.join('、');
         showStatus(`请在 iTalent 表格中显示以下列：${missingCols}`, 'error');
+      } else if (result.error === 'DATE_FILTER_FAILED') {
+        showStatus(result.message || '自动设置考勤日期失败，请关闭“自动选择本月”后手动选择日期', 'error');
+        if (result.debug) {
+          console.log('自动设置考勤日期失败诊断:', result.debug);
+        }
       } else {
         lastResult = result;
         displayResult(lastResult);
-        showStatus('统计完成', 'success');
+        const sourceText = lastResult.config && lastResult.config.dataSource === 'api' ? '接口读取' : '页面采集';
+        showStatus(`统计完成（${sourceText}）`, 'success');
       }
     } else {
       showStatus('统计失败，请确保在出勤页面', 'error');
@@ -238,12 +254,29 @@ function displayResult(result) {
 }
 
 // 复制报告
+function formatReportTitle(dateRange) {
+  const dates = (dateRange || '').match(/\d{4}-\d{2}-\d{2}/g);
+  if (!dates || dates.length === 0) return '出勤统计报告';
+
+  const formatMonth = (dateStr) => {
+    const [year, month] = dateStr.split('-');
+    return `${year}年${parseInt(month, 10)}月`;
+  };
+
+  const startMonth = formatMonth(dates[0]);
+  const endMonth = formatMonth(dates[dates.length - 1]);
+  return startMonth === endMonth
+    ? `${startMonth}出勤统计报告`
+    : `${startMonth}-${endMonth}出勤统计报告`;
+}
+
 copyBtn.addEventListener('click', () => {
   if (!lastResult) return;
 
   const { summary, records, config } = lastResult;
+  const reportTitle = formatReportTitle(summary.dateRange);
 
-  let report = `出勤统计报告
+  let report = `${reportTitle}
 =====================================
 统计周期: ${summary.dateRange}
 出勤天数: ${summary.totalActiveDays} 天
@@ -254,6 +287,8 @@ copyBtn.addEventListener('click', () => {
 总工时:   ${summary.grandTotalHours} 小时
 
 标准工时: ${config.standardHoursPerDay} 小时/天
+日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '自动本月' : '页面当前筛选')}
+数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
 统计今天: ${config.includeToday ? '是' : '否'}
 应工时:   ${summary.expectedHours} 小时
 净富余:   ${parseFloat(summary.netSurplus) >= 0 ? '+' : ''}${summary.netSurplus} 小时
@@ -285,6 +320,7 @@ copyBtn.addEventListener('click', () => {
 async function executeAttendanceStats(config) {
   const STANDARD_HOURS = config.standardHours || 9;
   const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
+  const AUTO_CURRENT_MONTH = config.autoCurrentMonth !== false;
   const INCLUDE_TODAY = config.includeToday === true;
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
@@ -306,7 +342,493 @@ async function executeAttendanceStats(config) {
     return `${year}-${month}-${day}`;
   }
 
+  function formatDate(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function getCurrentMonthRange() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return {
+      startDate: formatDate(start),
+      endDate: formatDate(end)
+    };
+  }
+
   const delay = ms => new Promise(r => setTimeout(r, ms));
+
+  function toSlashDate(dateStr) {
+    return dateStr.replace(/-/g, '/');
+  }
+
+  function toDashDate(dateStr) {
+    return (dateStr || '').replace(/\//g, '-');
+  }
+
+  function getCellValue(row, field) {
+    const cell = row && row[field];
+    if (!cell) return '';
+    return cell.value !== undefined && cell.value !== null ? String(cell.value) :
+      cell.text !== undefined && cell.text !== null ? String(cell.text) : '';
+  }
+
+  function getCellText(row, field) {
+    const cell = row && row[field];
+    if (!cell) return '';
+    return cell.text !== undefined && cell.text !== null ? String(cell.text) :
+      cell.value !== undefined && cell.value !== null ? String(cell.value) : '';
+  }
+
+  function calculateApprovedDuration(remark, type) {
+    const pattern = new RegExp(`${type}\\s*(\\d{2}:\\d{2})-(\\d{2}:\\d{2})\\s*\\[已通过\\]`, 'g');
+    const matches = remark.match(pattern);
+    if (!matches) return { hours: 0, time: null };
+
+    let hours = 0;
+    const times = [];
+    matches.forEach(item => {
+      const tm = item.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+      if (!tm) return;
+      const [sh, sm] = tm[1].split(':').map(Number);
+      const [eh, em] = tm[2].split(':').map(Number);
+      hours += (eh * 60 + em - sh * 60 - sm) / 60;
+      times.push(`${tm[1]}-${tm[2]}`);
+    });
+    return { hours, time: times.join(', ') };
+  }
+
+  function parseAttendanceRemark(remark, hasSignFix) {
+    const tags = [];
+    const publicOut = calculateApprovedDuration(remark, '公出');
+    const businessTrip = calculateApprovedDuration(remark, '出差');
+
+    if (publicOut.hours > 0) tags.push('公出');
+    if (businessTrip.hours > 0) tags.push('出差');
+    if (hasSignFix || /补签.*\[已通过\]/.test(remark)) tags.push('补签');
+    if (businessTrip.hours === 0 && /出差.*\[已通过\]/.test(remark)) tags.push('出差');
+
+    const leaveMatch = remark.match(/(年假|事假|病假|调休|婚假|产假|陪产假|丧假|哺乳假|工伤假|请假).*\[已通过\]/);
+    if (leaveMatch) tags.push(leaveMatch[1]);
+    if (/加班.*\[已通过\]/.test(remark)) tags.push('加班');
+
+    return {
+      tags,
+      publicOutHours: publicOut.hours,
+      publicOutTime: publicOut.time,
+      businessTripHours: businessTrip.hours,
+      businessTripTime: businessTrip.time
+    };
+  }
+
+  function getCurrentStaffId() {
+    const cookieKey = document.cookie.split(';')
+      .map(part => part.trim())
+      .find(part => /^key-\d+=true$/.test(part));
+    return cookieKey ? cookieKey.match(/^key-(\d+)=/)[1] : '';
+  }
+
+  function getLatestAttendanceTableUrl() {
+    const entries = performance.getEntriesByType('resource')
+      .map(entry => entry.name)
+      .filter(name => name.includes('/api/v2/UI/TableList') &&
+        name.includes('Attendance.SingleObjectListView.EmpAttendanceDataList'));
+    return entries.length > 0 ? entries[entries.length - 1] : '';
+  }
+
+  function buildAttendanceApiUrl() {
+    const latestUrl = getLatestAttendanceTableUrl();
+    if (latestUrl) return latestUrl;
+
+    const params = new URLSearchParams({
+      viewName: 'Attendance.SingleObjectListView.EmpAttendanceDataList',
+      metaObjName: 'Attendance.AttendanceStatistics',
+      app: 'Attendance',
+      'PaaS-SourceApp': 'Attendance',
+      'PaaS-CurrentView': 'Attendance.AttendanceDataRecordNavView',
+      _qsrcapp: 'attendance'
+    });
+    return `https://cloud.italent.cn/api/v2/UI/TableList?${params.toString()}`;
+  }
+
+  function buildAttendanceApiBody(range) {
+    const start = toSlashDate(range.startDate);
+    const end = toSlashDate(range.endDate);
+    const staffId = getCurrentStaffId();
+
+    const items = [
+      {
+        name: 'Attendance.AttendanceStatistics.StdIsDeleted',
+        text: '',
+        value: '0',
+        num: '5',
+        metaObjName: '',
+        metaFieldRelationIDPath: '',
+        queryAreaSubNodes: false
+      },
+      {
+        name: 'Attendance.AttendanceStatistics.Status',
+        text: '',
+        value: '1',
+        num: '6',
+        metaObjName: '',
+        metaFieldRelationIDPath: '',
+        queryAreaSubNodes: false
+      },
+      {
+        name: 'Attendance.AttendanceStatistics.SwipingCardDate',
+        text: `${start}~${end}`,
+        value: `${start}-${end}`,
+        num: '2',
+        metaObjName: '',
+        metaFieldRelationIDPath: '',
+        queryAreaSubNodes: false
+      }
+    ];
+
+    if (staffId) {
+      items.unshift({
+        name: 'Attendance.AttendanceStatistics.StaffId',
+        text: '',
+        value: staffId,
+        num: '1',
+        metaObjName: '',
+        metaFieldRelationIDPath: '',
+        queryAreaSubNodes: false
+      });
+    }
+
+    return {
+      table_data: {
+        advance: {
+          cmp_render: {
+            viewPath: 'MyAttendanceStatisticsTable',
+            status: 'enable'
+          }
+        },
+        hasCheckColumn: true,
+        ext_data: {
+          ListViewLabel: ''
+        },
+        columnGroups: null,
+        isEnableGlobleCheck: false,
+        hasRowHandler: true,
+        paging: {
+          total: 0,
+          capacity: 60,
+          page: 0,
+          capacityList: [15, 30, 60, 100]
+        },
+        isAvatars: true,
+        viewName: 'Attendance.SingleObjectListView.EmpAttendanceDataList',
+        operateColumWidth: 140,
+        extendsParam: '',
+        isSyncRowHandler: true,
+        isFrozenOperationColumnHandler: false,
+        isCustomListViewExisted: true,
+        getTreeNodeUrl: null,
+        sort_fields: [
+          {
+            sort_column: 'SwipingCardDate',
+            sort_dir: 'desc'
+          }
+        ],
+        linkRuleJsonV2: null,
+        description: '',
+        metaObjName: 'Attendance.AttendanceStatistics',
+        isCustomListView: true,
+        navViewIsCustom: false,
+        navViewName: 'Attendance.AttendanceDataRecordNavView'
+      },
+      search_data: {
+        metaObjName: 'Attendance.AttendanceStatistics',
+        searchView: 'Attendance.EmpAttendanceDataSearch',
+        items,
+        searchFormFilterJson: null
+      }
+    };
+  }
+
+  function parseApiRecord(row) {
+    const dateValue = getCellValue(row, 'SwipingCardDate');
+    if (!dateValue) return null;
+
+    const dateText = getCellText(row, 'SwipingCardDate');
+    const weekdayMatch = dateText.match(/星期[一二三四五六日]/);
+    const date = toDashDate(dateValue);
+    const remark = getCellValue(row, 'RetroactiveRemark');
+    const signStatus = getCellText(row, 'ApprovalStatus');
+    const parsedRemark = parseAttendanceRemark(remark, signStatus === '通过');
+    const workHours = parseFloat(getCellValue(row, 'WorkPeriod')) || 0;
+
+    return {
+      date,
+      weekday: weekdayMatch ? weekdayMatch[0] : getWeekday(date),
+      workHours,
+      publicOutHours: parsedRemark.publicOutHours,
+      publicOutTime: parsedRemark.publicOutTime,
+      businessTripHours: parsedRemark.businessTripHours,
+      businessTripTime: parsedRemark.businessTripTime,
+      firstCard: getCellValue(row, 'ActualForFirstCard') || '--',
+      lastCard: getCellValue(row, 'ActualForLastCard') || '--',
+      tags: parsedRemark.tags
+    };
+  }
+
+  async function fetchAttendanceRecordsFromApi(range) {
+    const url = buildAttendanceApiUrl();
+    const body = buildAttendanceApiBody(range);
+
+    const response = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json, application/xml, text/play, text/html, */*',
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Sourced-By': 'ajax'
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+      throw new Error(`接口请求失败: HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data.biz_data)) {
+      throw new Error('接口响应缺少 biz_data');
+    }
+
+    const records = data.biz_data
+      .map(parseApiRecord)
+      .filter(Boolean);
+    const total = data.cmp_data && data.cmp_data.paging ? Number(data.cmp_data.paging.total) : records.length;
+
+    return {
+      records,
+      total: Number.isFinite(total) ? total : records.length,
+      source: 'api',
+      debug: {
+        total,
+        received: records.length,
+        url,
+        staffIdDetected: Boolean(getCurrentStaffId())
+      }
+    };
+  }
+
+  function isVisibleElement(el) {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+  }
+
+  function setNativeValue(input, value) {
+    input.focus();
+    input.click();
+    const proto = Object.getPrototypeOf(input);
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (descriptor && descriptor.set) {
+      descriptor.set.call(input, value);
+    } else {
+      input.value = value;
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+
+  function findClickableByText(texts, root = document) {
+    const clickableSelector = [
+      'button',
+      'a',
+      '[role="button"]',
+      '.ant-btn',
+      '.btn',
+      '.isFocusableButton',
+      '.base-button-component',
+      '.base-bg-ripple'
+    ].join(', ');
+    const clickable = Array.from(root.querySelectorAll(clickableSelector))
+      .filter(isVisibleElement)
+      .find(el => {
+        const text = el.innerText ? el.innerText.trim() : '';
+        return texts.some(target => text === target || text.includes(target));
+      });
+    if (clickable) return clickable;
+
+    return Array.from(root.querySelectorAll('span, div'))
+      .filter(isVisibleElement)
+      .map(el => {
+        const text = el.innerText ? el.innerText.trim() : '';
+        if (!texts.some(target => text === target || text.includes(target))) return null;
+        return el.closest(clickableSelector);
+      })
+      .find(Boolean);
+  }
+
+  function summarizeElement(el) {
+    const text = (el.innerText || el.value || el.placeholder || '').trim().replace(/\s+/g, ' ');
+    return {
+      tag: el.tagName.toLowerCase(),
+      type: el.getAttribute('type') || '',
+      placeholder: el.getAttribute('placeholder') || '',
+      ariaLabel: el.getAttribute('aria-label') || '',
+      title: el.getAttribute('title') || '',
+      text: text.slice(0, 40),
+      className: String(el.className || '').slice(0, 80)
+    };
+  }
+
+  function getVisibleSummaries(selector, limit = 8) {
+    return Array.from(document.querySelectorAll(selector))
+      .filter(isVisibleElement)
+      .slice(0, limit)
+      .map(summarizeElement);
+  }
+
+  function findAttendanceDateField() {
+    const fields = Array.from(document.querySelectorAll('.date-range-search, .search-form-field, .bc-form-item'));
+    return fields.find(field => {
+      const key = field.querySelector('.search-field-key');
+      const text = key ? key.innerText.trim() : field.innerText.trim();
+      return /考勤日期/.test(text);
+    }) || null;
+  }
+
+  function parseDateRangeText(text) {
+    const dates = (text || '').match(/\d{4}[/-]\d{1,2}[/-]\d{1,2}/g);
+    if (!dates || dates.length < 2) return null;
+
+    const normalize = value => {
+      const [year, month, day] = value.replace(/\//g, '-').split('-');
+      return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    };
+
+    return {
+      startDate: normalize(dates[0]),
+      endDate: normalize(dates[1])
+    };
+  }
+
+  function getPageAttendanceDateRange() {
+    const attendanceDateField = findAttendanceDateField();
+    if (!attendanceDateField) return null;
+
+    const valueNode = attendanceDateField.querySelector('.search-field-value');
+    const rangeFromText = parseDateRangeText(valueNode ? valueNode.innerText : attendanceDateField.innerText);
+    if (rangeFromText) return rangeFromText;
+
+    const inputs = Array.from(attendanceDateField.querySelectorAll('input:not([type="hidden"]), textarea'))
+      .filter(input => input.value || input.placeholder);
+    if (inputs.length >= 2 && inputs[0].value && inputs[1].value) {
+      return parseDateRangeText(`${inputs[0].value}~${inputs[1].value}`);
+    }
+
+    return null;
+  }
+
+  function getDateInputCandidates() {
+    const inputs = Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea'))
+      .filter(isVisibleElement);
+
+    const dateInputs = inputs.filter(input => {
+      const meta = [
+        input.type,
+        input.placeholder,
+        input.getAttribute('aria-label'),
+        input.getAttribute('title'),
+        input.name,
+        input.id,
+        input.value
+      ].filter(Boolean).join(' ');
+      return input.type === 'date' ||
+        /日期|时间|date|yyyy|YYYY|\d{4}-\d{2}-\d{2}/.test(meta);
+    });
+
+    return dateInputs;
+  }
+
+  function findAttendanceDateInputs() {
+    const attendanceDateField = findAttendanceDateField();
+    if (attendanceDateField) {
+      const inputs = Array.from(attendanceDateField.querySelectorAll('input:not([type="hidden"]), textarea'))
+        .filter(isVisibleElement);
+      if (inputs.length > 0) return inputs;
+    }
+
+    const labelNodes = Array.from(document.querySelectorAll('label, span, div, p'))
+      .filter(el => {
+        if (!isVisibleElement(el)) return false;
+        const text = (el.innerText || '').trim();
+        return text.length <= 30 && /考勤日期/.test(text);
+      });
+
+    for (const label of labelNodes) {
+      let root = label;
+      for (let depth = 0; depth < 5 && root; depth++) {
+        const inputs = Array.from(root.querySelectorAll('input:not([type="hidden"]), textarea'))
+          .filter(isVisibleElement);
+        if (inputs.length > 0) return inputs;
+        root = root.parentElement;
+      }
+    }
+
+    return getDateInputCandidates();
+  }
+
+  async function applyCurrentMonthFilter(range) {
+    const attendanceDateField = findAttendanceDateField();
+    if (attendanceDateField) {
+      attendanceDateField.click();
+      await delay(200);
+    }
+
+    const inputs = findAttendanceDateInputs();
+    if (inputs.length === 0) {
+      return {
+        ok: false,
+        message: '未找到可操作的考勤日期输入框，请关闭“自动选择本月”后手动选择日期',
+        debug: {
+          reason: 'NO_DATE_INPUT',
+          targetRange: `${range.startDate} ~ ${range.endDate}`,
+          attendanceDateField: attendanceDateField ? summarizeElement(attendanceDateField) : null,
+          visibleInputs: getVisibleSummaries('input:not([type="hidden"]), textarea')
+        }
+      };
+    }
+
+    if (inputs.length >= 2) {
+      setNativeValue(inputs[0], range.startDate);
+      setNativeValue(inputs[1], range.endDate);
+    } else {
+      setNativeValue(inputs[0], `${range.startDate} ~ ${range.endDate}`);
+    }
+
+    await delay(200);
+
+    const queryButton = findClickableByText(['确定', '查询', '搜索']);
+    if (!queryButton) {
+      return {
+        ok: false,
+        message: '已找到日期输入框，但未找到“确定/查询/搜索”按钮，请关闭“自动选择本月”后手动查询',
+        debug: {
+          reason: 'NO_QUERY_BUTTON',
+          targetRange: `${range.startDate} ~ ${range.endDate}`,
+          matchedInputs: inputs.map(summarizeElement),
+          visibleButtons: getVisibleSummaries('button, a, [role="button"], .ant-btn, .btn, .isFocusableButton, .base-button-component, .base-bg-ripple')
+        }
+      };
+    }
+
+    queryButton.click();
+    await delay(1500);
+    return { ok: true, debug: { matchedInputs: inputs.map(summarizeElement), queryButton: summarizeElement(queryButton) } };
+  }
 
   // ========== DOM 解析：获取列名到索引的映射 ==========
   function getColumnIndexMap() {
@@ -601,12 +1123,30 @@ async function executeAttendanceStats(config) {
   function getFixedDataTable() { return document.querySelector('.fixedDataTableLayout_main, .public_fixedDataTable_main'); }
   function simulateWheel(el, dy) { el.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true })); }
 
-  const totalRecords = getTotalRecords();
-  const totalPages = getTotalPages();
-  const fixedTable = getFixedDataTable();
-  const useVirtualScroll = totalPages === 1 && totalRecords > 20 && fixedTable;
-
   const allRecordsMap = new Map();
+  const currentMonthRange = getCurrentMonthRange();
+  const apiTargetRange = AUTO_CURRENT_MONTH ? currentMonthRange : getPageAttendanceDateRange();
+  let dataSource = 'dom';
+  let apiDebug = null;
+  let apiError = null;
+
+  if (apiTargetRange) {
+    try {
+      const apiResult = await fetchAttendanceRecordsFromApi(apiTargetRange);
+      apiDebug = apiResult.debug;
+
+      if (apiResult.records.length > 0 && apiResult.total <= apiResult.records.length) {
+        apiResult.records.forEach(r => allRecordsMap.set(r.date, r));
+        dataSource = 'api';
+      } else {
+        apiError = `接口返回不完整: total=${apiResult.total}, received=${apiResult.records.length}`;
+      }
+    } catch (e) {
+      apiError = e.message || String(e);
+    }
+  } else {
+    apiError = '未识别到页面当前考勤日期范围';
+  }
 
   // 辅助函数：处理提取结果，检查是否有错误
   function processExtractResult(result) {
@@ -621,101 +1161,127 @@ async function executeAttendanceStats(config) {
     return { error: false };
   }
 
-  if (useVirtualScroll) {
-    // 虚拟滚动模式：强力滚动到顶部
-    for (let i = 0; i < 80; i++) { simulateWheel(fixedTable, -800); await delay(20); }
-    await delay(800);
-
-    // 收集顶部数据
-    const firstResult = processExtractResult(extractVisibleData());
-    if (firstResult.error) {
-      return { error: 'MISSING_COLUMNS', missing: firstResult.missing };
-    }
-
-    // 逐步向下滚动，收集所有数据
-    let prevSize = 0, noChangeCount = 0;
-    for (let scroll = 0; scroll < 150; scroll++) {
-      simulateWheel(fixedTable, 80);
-      await delay(60);
-
-      const result = processExtractResult(extractVisibleData());
-      if (result.error) {
-        return { error: 'MISSING_COLUMNS', missing: result.missing };
-      }
-
-      // 检查是否收集完毕
-      if (allRecordsMap.size === prevSize) {
-        noChangeCount++;
-        if (noChangeCount > 15) break;
-      } else {
-        noChangeCount = 0;
-        prevSize = allRecordsMap.size;
+  if (dataSource !== 'api') {
+    if (AUTO_CURRENT_MONTH) {
+      const applied = await applyCurrentMonthFilter(currentMonthRange);
+      if (!applied.ok) {
+        return {
+          error: 'DATE_FILTER_FAILED',
+          message: applied.message,
+          debug: {
+            ...applied.debug,
+            apiError,
+            apiDebug
+          }
+        };
       }
     }
 
-    // 最后再滚动一次到底部确保收集完整
-    for (let i = 0; i < 30; i++) { simulateWheel(fixedTable, 500); await delay(30); }
-    await delay(300);
-    processExtractResult(extractVisibleData());
+    const totalRecords = getTotalRecords();
+    const totalPages = getTotalPages();
+    const fixedTable = getFixedDataTable();
+    const useVirtualScroll = totalPages === 1 && totalRecords > 20 && fixedTable;
 
-  } else {
-    // 分页模式（每页内部可能也是虚拟滚动表格）
-    const scrollAndCollect = async () => {
-      if (fixedTable) {
-        // 滚动到顶部
-        for (let i = 0; i < 30; i++) { simulateWheel(fixedTable, -500); await delay(15); }
-        await delay(300);
+    if (useVirtualScroll) {
+      // 虚拟滚动模式：强力滚动到顶部
+      for (let i = 0; i < 80; i++) { simulateWheel(fixedTable, -800); await delay(20); }
+      await delay(800);
+
+      // 收集顶部数据
+      const firstResult = processExtractResult(extractVisibleData());
+      if (firstResult.error) {
+        return { error: 'MISSING_COLUMNS', missing: firstResult.missing };
       }
 
-      // 收集当前可见数据
-      const result = processExtractResult(extractVisibleData());
-      if (result.error) {
-        return result;
-      }
+      // 逐步向下滚动，收集所有数据
+      let prevSize = 0, noChangeCount = 0;
+      for (let scroll = 0; scroll < 150; scroll++) {
+        simulateWheel(fixedTable, 80);
+        await delay(60);
 
-      if (fixedTable) {
-        // 滚动收集页内所有数据
-        let prevSize = allRecordsMap.size, noChangeCount = 0;
-        for (let scroll = 0; scroll < 80; scroll++) {
-          simulateWheel(fixedTable, 60);
-          await delay(40);
-          const scrollResult = processExtractResult(extractVisibleData());
-          if (scrollResult.error) {
-            return scrollResult;
-          }
+        const result = processExtractResult(extractVisibleData());
+        if (result.error) {
+          return { error: 'MISSING_COLUMNS', missing: result.missing };
+        }
 
-          if (allRecordsMap.size === prevSize) {
-            noChangeCount++;
-            if (noChangeCount > 8) break;
-          } else {
-            noChangeCount = 0;
-            prevSize = allRecordsMap.size;
-          }
+        // 检查是否收集完毕
+        if (allRecordsMap.size === prevSize) {
+          noChangeCount++;
+          if (noChangeCount > 15) break;
+        } else {
+          noChangeCount = 0;
+          prevSize = allRecordsMap.size;
         }
       }
-      return { error: false };
-    };
 
-    // 第一页
-    clickFirstPage();
-    await delay(1000);
-    const firstPageResult = await scrollAndCollect();
-    if (firstPageResult.error) {
-      return { error: 'MISSING_COLUMNS', missing: firstPageResult.missing };
-    }
+      // 最后再滚动一次到底部确保收集完整
+      for (let i = 0; i < 30; i++) { simulateWheel(fixedTable, 500); await delay(30); }
+      await delay(300);
+      processExtractResult(extractVisibleData());
 
-    // 后续页
-    for (let page = 2; page <= totalPages; page++) {
-      if (clickNextPage()) {
-        await delay(1200);
-        await scrollAndCollect();
+    } else {
+      // 分页模式（每页内部可能也是虚拟滚动表格）
+      const scrollAndCollect = async () => {
+        if (fixedTable) {
+          // 滚动到顶部
+          for (let i = 0; i < 30; i++) { simulateWheel(fixedTable, -500); await delay(15); }
+          await delay(300);
+        }
+
+        // 收集当前可见数据
+        const result = processExtractResult(extractVisibleData());
+        if (result.error) {
+          return result;
+        }
+
+        if (fixedTable) {
+          // 滚动收集页内所有数据
+          let prevSize = allRecordsMap.size, noChangeCount = 0;
+          for (let scroll = 0; scroll < 80; scroll++) {
+            simulateWheel(fixedTable, 60);
+            await delay(40);
+            const scrollResult = processExtractResult(extractVisibleData());
+            if (scrollResult.error) {
+              return scrollResult;
+            }
+
+            if (allRecordsMap.size === prevSize) {
+              noChangeCount++;
+              if (noChangeCount > 8) break;
+            } else {
+              noChangeCount = 0;
+              prevSize = allRecordsMap.size;
+            }
+          }
+        }
+        return { error: false };
+      };
+
+      // 第一页
+      clickFirstPage();
+      await delay(1000);
+      const firstPageResult = await scrollAndCollect();
+      if (firstPageResult.error) {
+        return { error: 'MISSING_COLUMNS', missing: firstPageResult.missing };
+      }
+
+      // 后续页
+      for (let page = 2; page <= totalPages; page++) {
+        if (clickNextPage()) {
+          await delay(1200);
+          await scrollAndCollect();
+        }
       }
     }
   }
 
   const todayDate = getTodayDateString();
   const uniqueRecords = Array.from(allRecordsMap.values())
-    .filter(r => INCLUDE_TODAY || r.date !== todayDate)
+    .filter(r => {
+      const inSelectedRange = !apiTargetRange ||
+        (r.date >= apiTargetRange.startDate && r.date <= apiTargetRange.endDate);
+      return inSelectedRange && (INCLUDE_TODAY || r.date !== todayDate);
+    })
     .sort((a, b) => a.date.localeCompare(b.date));
 
   const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
@@ -754,6 +1320,11 @@ async function executeAttendanceStats(config) {
       standardHoursPerDay: STANDARD_HOURS,
       holidayEveStandardHours: HOLIDAY_EVE_STANDARD,
       earlyLeaveHours: EARLY_LEAVE_HOURS,
+      autoCurrentMonth: AUTO_CURRENT_MONTH,
+      targetDateRange: apiTargetRange
+        ? `${apiTargetRange.startDate} ~ ${apiTargetRange.endDate}`
+        : '页面当前筛选',
+      dataSource,
       includeToday: INCLUDE_TODAY
     },
     summary: {

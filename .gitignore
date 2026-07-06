@@ -26,6 +26,7 @@ build/
 # 临时文件
 *.tmp
 *.temp
+/1.json
 
 # Python 缓存
 __pycache__/
