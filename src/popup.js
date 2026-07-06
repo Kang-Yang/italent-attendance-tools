@@ -15,6 +15,12 @@ const includeTodayCheckbox = document.getElementById('includeToday');
 const copyBtn = document.getElementById('copyBtn');
 const versionText = document.getElementById('versionText');
 const changelogLink = document.getElementById('changelogLink');
+const changelogModal = document.getElementById('changelogModal');
+const changelogVersion = document.getElementById('changelogVersion');
+const releaseList = document.getElementById('releaseList');
+const closeChangelogBtn = document.getElementById('closeChangelogBtn');
+const closeChangelogAction = document.getElementById('closeChangelogAction');
+const openFullChangelogBtn = document.getElementById('openFullChangelogBtn');
 const startBtnContent = startBtn.innerHTML;
 
 // 结果显示元素
@@ -26,6 +32,13 @@ const detailListEl = document.getElementById('detailList');
 
 // 存储统计结果
 let lastResult = null;
+
+const RELEASE_NOTES = [
+  '默认优先通过接口读取考勤数据，失败时回退页面采集',
+  '支持自动统计本月，也可切换为页面当前筛选',
+  '复制报告显示统计月份、日期范围和数据来源',
+  '整理扩展目录结构，新增独立更新日志'
+];
 
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
@@ -52,9 +65,53 @@ includeTodayCheckbox.addEventListener('change', saveSettings);
 
 if (changelogLink) {
   changelogLink.addEventListener('click', () => {
+    openChangelogModal();
+  });
+}
+
+if (closeChangelogBtn) closeChangelogBtn.addEventListener('click', closeChangelogModal);
+if (closeChangelogAction) closeChangelogAction.addEventListener('click', closeChangelogModal);
+if (changelogModal) {
+  changelogModal.addEventListener('click', event => {
+    if (event.target === changelogModal) closeChangelogModal();
+  });
+}
+if (openFullChangelogBtn) {
+  openFullChangelogBtn.addEventListener('click', () => {
     const changelogUrl = chrome.runtime.getURL('CHANGELOG.md');
     chrome.tabs.create({ url: changelogUrl });
   });
+}
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && changelogModal && !changelogModal.classList.contains('hidden')) {
+    closeChangelogModal();
+  }
+});
+
+function openChangelogModal() {
+  if (!changelogModal) return;
+
+  const version = chrome.runtime && chrome.runtime.getManifest
+    ? chrome.runtime.getManifest().version
+    : '--';
+  if (changelogVersion) changelogVersion.textContent = `已更新至 v${version}`;
+  if (releaseList) {
+    releaseList.innerHTML = '';
+    RELEASE_NOTES.forEach(note => {
+      const item = document.createElement('li');
+      item.textContent = note;
+      releaseList.appendChild(item);
+    });
+  }
+
+  changelogModal.classList.remove('hidden');
+  if (closeChangelogBtn) closeChangelogBtn.focus();
+}
+
+function closeChangelogModal() {
+  if (!changelogModal) return;
+  changelogModal.classList.add('hidden');
+  if (changelogLink) changelogLink.focus();
 }
 
 // 保存设置

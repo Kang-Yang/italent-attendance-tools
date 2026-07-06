@@ -559,6 +559,103 @@
       border-radius: 3px;
     }
 
+    /* ========== 更新日志弹窗 ========== */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(17, 24, 39, 0.42);
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 360px;
+      max-height: calc(100vh - 32px);
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .modal-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .modal-subtitle {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .icon-button {
+      width: 28px;
+      height: 28px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .icon-button:hover {
+      background: var(--bg-primary);
+      color: var(--text-primary);
+    }
+
+    .icon-button:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    .icon-button svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+
+    .modal-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+    }
+
+    .release-list {
+      padding-left: 18px;
+      color: var(--text-secondary);
+      font-size: 13px;
+    }
+
+    .release-list li + li {
+      margin-top: 8px;
+    }
+
+    .modal-actions {
+      padding: 12px 16px 16px;
+      display: grid;
+      gap: 10px;
+      border-top: 1px solid var(--border-color);
+    }
+
     .hidden { display: none !important; }
 
     /* ========== 复制按钮区域 ========== */
@@ -717,6 +814,29 @@
 
   <div class="footer">
     Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button>
+  </div>
+
+  <div class="modal-overlay hidden" id="changelogModal" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="changelogTitle">更新内容</div>
+          <div class="modal-subtitle" id="changelogVersion">已更新至 v--</div>
+        </div>
+        <button type="button" class="icon-button" id="closeChangelogBtn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18.3 5.71 12 12l6.3 6.29-1.41 1.41L10.59 13.41 4.29 19.71 2.88 18.3 9.17 12 2.88 5.71 4.29 4.29 10.59 10.59 16.89 4.29z"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <ul class="release-list" id="releaseList"></ul>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="closeChangelogAction">关闭</button>
+        <button type="button" class="btn btn-primary" id="openFullChangelogBtn">打开完整更新日志</button>
+      </div>
+    </div>
   </div>
 
   <script src="src/popup.js"></script>
