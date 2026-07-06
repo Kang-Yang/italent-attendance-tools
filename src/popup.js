@@ -14,6 +14,7 @@ const autoCurrentMonthCheckbox = document.getElementById('autoCurrentMonth');
 const includeTodayCheckbox = document.getElementById('includeToday');
 const copyBtn = document.getElementById('copyBtn');
 const versionText = document.getElementById('versionText');
+const changelogLink = document.getElementById('changelogLink');
 const startBtnContent = startBtn.innerHTML;
 
 // 结果显示元素
@@ -48,6 +49,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 autoCurrentMonthCheckbox.addEventListener('change', saveSettings);
 includeTodayCheckbox.addEventListener('change', saveSettings);
+
+if (changelogLink) {
+  changelogLink.addEventListener('click', () => {
+    const changelogUrl = chrome.runtime.getURL('CHANGELOG.md');
+    chrome.tabs.create({ url: changelogUrl });
+  });
+}
 
 // 保存设置
 async function saveSettings() {

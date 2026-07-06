@@ -539,8 +539,24 @@
       text-decoration: none;
     }
 
-    .footer a:hover {
+    .footer-link {
+      border: none;
+      padding: 0;
+      background: transparent;
+      color: var(--primary-color);
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .footer a:hover,
+    .footer-link:hover {
       text-decoration: underline;
+    }
+
+    .footer-link:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+      border-radius: 3px;
     }
 
     .hidden { display: none !important; }
@@ -700,7 +716,7 @@
   </div>
 
   <div class="footer">
-    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span>
+    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button>
   </div>
 
   <script src="src/popup.js"></script>
