@@ -29,11 +29,61 @@
     '2026-09-30': '国庆节前',
   };
 
+  const STATUTORY_HOLIDAYS = {
+    '2025-01-01': '元旦',
+    '2025-01-28': '春节', '2025-01-29': '春节', '2025-01-30': '春节', '2025-01-31': '春节',
+    '2025-02-01': '春节', '2025-02-02': '春节', '2025-02-03': '春节', '2025-02-04': '春节',
+    '2025-04-04': '清明节', '2025-04-05': '清明节', '2025-04-06': '清明节',
+    '2025-05-01': '劳动节', '2025-05-02': '劳动节', '2025-05-03': '劳动节', '2025-05-04': '劳动节', '2025-05-05': '劳动节',
+    '2025-05-31': '端午节', '2025-06-01': '端午节', '2025-06-02': '端午节',
+    '2025-10-01': '国庆节', '2025-10-02': '国庆节', '2025-10-03': '国庆节', '2025-10-04': '国庆节',
+    '2025-10-05': '国庆节', '2025-10-06': '中秋节', '2025-10-07': '国庆节', '2025-10-08': '国庆节',
+    '2026-01-01': '元旦', '2026-01-02': '元旦', '2026-01-03': '元旦',
+    '2026-02-15': '春节', '2026-02-16': '春节', '2026-02-17': '春节', '2026-02-18': '春节', '2026-02-19': '春节',
+    '2026-02-20': '春节', '2026-02-21': '春节', '2026-02-22': '春节', '2026-02-23': '春节',
+    '2026-04-04': '清明节', '2026-04-05': '清明节', '2026-04-06': '清明节',
+    '2026-05-01': '劳动节', '2026-05-02': '劳动节', '2026-05-03': '劳动节', '2026-05-04': '劳动节', '2026-05-05': '劳动节',
+    '2026-06-19': '端午节', '2026-06-20': '端午节', '2026-06-21': '端午节',
+    '2026-09-25': '中秋节', '2026-09-26': '中秋节', '2026-09-27': '中秋节',
+    '2026-10-01': '国庆节', '2026-10-02': '国庆节', '2026-10-03': '国庆节', '2026-10-04': '国庆节',
+    '2026-10-05': '国庆节', '2026-10-06': '国庆节', '2026-10-07': '国庆节',
+  };
+
+  const ADJUSTED_WORKDAYS = new Set([
+    '2025-01-26', '2025-02-08', '2025-04-27', '2025-09-28', '2025-10-11',
+    '2026-01-04', '2026-02-14', '2026-02-28', '2026-05-09', '2026-09-20', '2026-10-10',
+  ]);
+
   function isHolidayEve(dateStr) {
     return HOLIDAY_EVES[dateStr] || null;
   }
 
+  function getStatutoryHoliday(dateStr) {
+    return STATUTORY_HOLIDAYS[dateStr] || null;
+  }
+
+  function isAdjustedWorkday(dateStr) {
+    return ADJUSTED_WORKDAYS.has(dateStr);
+  }
+
+  function getWeekdayIndex(dateStr) {
+    return new Date(`${dateStr}T00:00:00`).getDay();
+  }
+
+  function isWeekend(dateStr) {
+    const day = getWeekdayIndex(dateStr);
+    return day === 0 || day === 6;
+  }
+
+  function getRestDayLabel(dateStr) {
+    const statutoryHoliday = getStatutoryHoliday(dateStr);
+    if (statutoryHoliday) return statutoryHoliday;
+    if (isWeekend(dateStr) && !isAdjustedWorkday(dateStr)) return '周末';
+    return null;
+  }
+
   function getDailyStandardHours(dateStr) {
+    if (getRestDayLabel(dateStr)) return 0;
     return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
   }
 
@@ -253,7 +303,8 @@
   uniqueRecords.forEach(r => {
     const dailyTotal = r.workHours + r.publicOutHours + r.businessTripHours;
     if (dailyTotal > 0) {
-      const holidayEve = isHolidayEve(r.date);
+      const restDayLabel = getRestDayLabel(r.date);
+      const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
       const dailyStandard = getDailyStandardHours(r.date);
       const diff = dailyTotal - dailyStandard;
       const surplus = diff >= 0 ? diff : 0;
@@ -272,6 +323,7 @@
         dailyTotal,
         dailyStandard,
         holidayEve,
+        restDayLabel,
         surplus,
         deficit
       });
