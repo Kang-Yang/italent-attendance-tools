@@ -18,7 +18,7 @@
 ### 方法一：开发者模式安装（推荐）
 
 1. **下载扩展文件**
-   - 下载整个项目文件夹到本地
+   - 直接使用项目文件夹，或下载打包生成的 zip 后解压
 
 2. **打开 Chrome 扩展管理页面**
    - 在地址栏输入 `chrome://extensions/` 并回车
@@ -38,6 +38,22 @@
 2. 启用「开发人员模式」
 3. 点击「加载解压缩的扩展」
 4. 选择项目根目录
+
+## 🧰 打包发布
+
+在项目根目录执行：
+
+```powershell
+.\package.cmd
+```
+
+命令会读取 `manifest.json` 中的版本号，并生成：
+
+```text
+dist/italent-attendance-tools-v版本号.zip
+```
+
+发送给同事时，将这个 zip 发给对方；对方解压后，在 Chrome 或 Edge 的扩展管理页面选择解压后的目录加载即可。
 
 ## 🚀 使用方法
 
@@ -119,9 +135,12 @@ A: 目前需要修改 `src/popup.js` 文件中的 `HOLIDAY_EVES` 对象。
 ```
 italent-attendance-tools/
 ├── manifest.json      # 扩展配置文件
+├── package.cmd        # 一键打包入口
 ├── popup.html         # 弹出界面
 ├── changelog.html     # 扩展内更新日志页面
 ├── CHANGELOG.md       # 更新日志
+├── scripts/           # 工具脚本
+│   └── package.ps1    # 生成扩展 zip 包
 ├── src/               # 扩展脚本
 │   ├── changelog.js   # 更新日志读取和渲染
 │   ├── changelog-page.js # 完整更新日志页面逻辑
