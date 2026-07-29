@@ -53,6 +53,12 @@
     '2025-01-26', '2025-02-08', '2025-04-27', '2025-09-28', '2025-10-11',
     '2026-01-04', '2026-02-14', '2026-02-28', '2026-05-09', '2026-09-20', '2026-10-10',
   ]);
+  const LEAVE_TYPES = [
+    '非独生子女护理假', '独生子女护理假', '工会旅游假',
+    '调休假', '陪产假', '育儿假', '居家办公',
+    '年假', '事假', '病假', '婚假', '产假', '丧假', '哺乳假', '工伤假',
+    '调休', '请假'
+  ];
 
   function isHolidayEve(dateStr) {
     return HOLIDAY_EVES[dateStr] || null;
@@ -87,6 +93,44 @@
     return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
   }
 
+  function calculateApprovedLeave(remark) {
+    let hours = 0;
+    const times = [];
+    const types = new Set();
+    const pattern = /(?:^|\])([^\[]*)\[已通过\]/g;
+    let match;
+
+    while ((match = pattern.exec(remark)) !== null) {
+      const segment = match[1] || '';
+      const type = getLeaveTypeFromSegment(segment);
+      if (!type) continue;
+
+      types.add(type);
+      const timeMatch = segment.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
+      if (!timeMatch) continue;
+
+      const [sh, sm] = timeMatch[1].split(':').map(Number);
+      const [eh, em] = timeMatch[2].split(':').map(Number);
+      const duration = (eh * 60 + em - sh * 60 - sm) / 60;
+      if (duration <= 0) continue;
+      hours += duration;
+      times.push(`${timeMatch[1]}-${timeMatch[2]}`);
+    }
+
+    return {
+      hours,
+      time: times.join(', ') || null,
+      types: Array.from(types)
+    };
+  }
+
+  function getLeaveTypeFromSegment(segment) {
+    const knownType = LEAVE_TYPES.find(type => segment.includes(type));
+    if (knownType) return knownType;
+    const genericTypes = segment.match(/[\u4e00-\u9fff]{1,12}假/g);
+    return genericTypes ? genericTypes[genericTypes.length - 1] : null;
+  }
+
   const delay = ms => new Promise(r => setTimeout(r, ms));
 
   // ========== 数据提取函数 ==========
@@ -108,8 +152,11 @@
           publicOutTime: null,
           businessTripHours: 0,
           businessTripTime: null,
+          leaveHours: 0,
+          leaveTime: null,
           firstCard: '--',
-          lastCard: '--'
+          lastCard: '--',
+          tags: []
         };
 
         let dataLines = [];
@@ -168,6 +215,11 @@
           record.businessTripHours = totalBT;
           record.businessTripTime = btTimes.join(', ');
         }
+
+        const leave = calculateApprovedLeave(fullText);
+        record.leaveHours = leave.hours;
+        record.leaveTime = leave.time;
+        record.tags = leave.types;
 
         records.push(record);
       }
@@ -280,14 +332,11 @@
   const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
   const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
   const totalBusinessTripHours = uniqueRecords.reduce((s, r) => s + r.businessTripHours, 0);
-  const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours;
 
   const workDays = uniqueRecords.filter(r => r.workHours > 0).length;
   const publicOutDays = uniqueRecords.filter(r => r.publicOutHours > 0).length;
   const businessTripDays = uniqueRecords.filter(r => r.businessTripHours > 0).length;
-  const totalActiveDays = uniqueRecords.filter(r => r.workHours > 0 || r.publicOutHours > 0 || r.businessTripHours > 0).length;
-
-  const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
+  const leaveDays = uniqueRecords.filter(r => r.leaveHours > 0 || (r.tags || []).length > 0).length;
 
   const dateRange = uniqueRecords.length > 0
     ? `${uniqueRecords[0].date} ~ ${uniqueRecords[uniqueRecords.length - 1].date}`
@@ -297,15 +346,19 @@
   let totalSurplus = 0;
   let totalDeficit = 0;
   let totalExpectedHours = 0;
+  let totalLeaveHours = 0;
   const dailyDetails = [];
   let holidayEveDays = [];
 
   uniqueRecords.forEach(r => {
-    const dailyTotal = r.workHours + r.publicOutHours + r.businessTripHours;
+    const restDayLabel = getRestDayLabel(r.date);
+    const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
+    const dailyStandard = getDailyStandardHours(r.date);
+    const nonLeaveTotal = r.workHours + r.publicOutHours + r.businessTripHours;
+    const hasLeave = (r.tags || []).length > 0;
+    const leaveHours = r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0);
+    const dailyTotal = nonLeaveTotal + leaveHours;
     if (dailyTotal > 0) {
-      const restDayLabel = getRestDayLabel(r.date);
-      const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-      const dailyStandard = getDailyStandardHours(r.date);
       const diff = dailyTotal - dailyStandard;
       const surplus = diff >= 0 ? diff : 0;
       const deficit = diff < 0 ? Math.abs(diff) : 0;
@@ -313,6 +366,7 @@
       totalSurplus += surplus;
       totalDeficit += deficit;
       totalExpectedHours += dailyStandard;
+      totalLeaveHours += leaveHours;
 
       if (holidayEve) {
         holidayEveDays.push({ date: r.date, name: holidayEve });
@@ -320,6 +374,7 @@
 
       dailyDetails.push({
         ...r,
+        leaveHours,
         dailyTotal,
         dailyStandard,
         holidayEve,
@@ -330,6 +385,9 @@
     }
   });
 
+  const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours + totalLeaveHours;
+  const totalActiveDays = dailyDetails.length;
+  const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
   const netSurplus = totalSurplus - totalDeficit;
 
   // ========== 返回结果 ==========
@@ -345,10 +403,12 @@
       workDays,
       publicOutDays,
       businessTripDays,
+      leaveDays,
       totalActiveDays,
       workHours: totalWorkHours.toFixed(2),
       publicOutHours: totalPublicOutHours.toFixed(2),
       businessTripHours: totalBusinessTripHours.toFixed(2),
+      leaveHours: totalLeaveHours.toFixed(2),
       grandTotalHours: grandTotal.toFixed(2),
       avgHoursPerDay: avgHours.toFixed(2),
       expectedHours: totalExpectedHours.toFixed(2),
