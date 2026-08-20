@@ -42,7 +42,7 @@
     /* ========== 头部区域 ========== */
     .header {
       background: var(--primary-gradient);
-      padding: 20px 24px;
+      padding: 12px 16px;
       color: #fff;
       position: relative;
       overflow: hidden;
@@ -75,12 +75,12 @@
       z-index: 1;
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
 
     .header-icon {
-      width: 42px;
-      height: 42px;
+      width: 36px;
+      height: 36px;
       background: rgba(255, 255, 255, 0.2);
       border-radius: var(--radius-md);
       display: flex;
@@ -90,21 +90,15 @@
     }
 
     .header-icon img {
-      width: 28px;
-      height: 28px;
+      width: 24px;
+      height: 24px;
       display: block;
     }
 
     .header-text h1 {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 600;
       letter-spacing: -0.02em;
-    }
-
-    .header-text p {
-      font-size: 12px;
-      opacity: 0.85;
-      margin-top: 2px;
     }
 
     /* ========== 主内容区 ========== */
@@ -146,42 +140,60 @@
     }
 
     /* ========== 设置区域 ========== */
-    .setting-row {
+    .setting-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 16px;
+      row-gap: 8px;
+      position: relative;
+    }
+
+    .setting-grid::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      border-top: 1px solid var(--border-color);
+      pointer-events: none;
+    }
+
+    .setting-grid::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      border-left: 1px solid var(--border-color);
+      pointer-events: none;
+    }
+
+    .setting-cell {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       min-height: 48px;
-      padding: 6px 0;
-      gap: 12px;
-    }
-
-    .setting-row + .setting-row {
-      border-top: 1px solid var(--border-color);
     }
 
     .setting-label {
-      font-size: 13px;
+      font-size: 12px;
       color: var(--text-secondary);
       display: flex;
       align-items: center;
-      gap: 8px;
-      min-height: 36px;
-      flex: 1;
-    }
-
-    .setting-label svg {
-      width: 16px;
-      height: 16px;
-      fill: var(--primary-color);
-      opacity: 0.7;
+      gap: 6px;
+      min-height: 22px;
+      line-height: 1.25;
+      white-space: nowrap;
     }
 
     .setting-input {
-      width: 64px;
-      padding: 8px 10px;
+      width: 60px;
+      height: 36px;
+      padding: 6px 10px;
       border: 1px solid var(--border-color);
       border-radius: var(--radius-sm);
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 500;
       text-align: center;
       background: var(--bg-primary);
@@ -196,13 +208,18 @@
       background: var(--bg-card);
     }
 
-    .setting-control,
-    .setting-row > div {
+    .setting-cell .setting-label {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .setting-control {
       display: flex;
       align-items: center;
       justify-content: flex-end;
       min-height: 36px;
       gap: 8px;
+      flex: 0 0 auto;
     }
 
     .setting-unit {
@@ -212,12 +229,43 @@
     }
 
     .setting-checkbox {
-      width: 18px;
-      height: 18px;
+      width: 36px;
+      height: 20px;
       margin: 0;
-      accent-color: var(--primary-color);
+      appearance: none;
+      border: none;
+      border-radius: 999px;
+      background: var(--border-color);
       cursor: pointer;
       flex: 0 0 auto;
+      position: relative;
+      transition: background 0.15s ease;
+    }
+
+    .setting-checkbox::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--bg-card);
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.15s ease;
+    }
+
+    .setting-checkbox:checked {
+      background: var(--primary-color);
+    }
+
+    .setting-checkbox:checked::after {
+      transform: translateX(16px);
+    }
+
+    .setting-checkbox:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
     }
 
     /* ========== 按钮样式 ========== */
@@ -695,7 +743,6 @@
       </div>
       <div class="header-text">
         <h1>iTalent 出勤统计</h1>
-        <p>智能统计工时 · 一键生成报告</p>
       </div>
     </div>
   </div>
@@ -709,51 +756,32 @@
         </svg>
         参数设置
       </div>
-      <div class="setting-row">
-        <span class="setting-label">
-          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>
-          </svg>
-          每日标准工时
-        </span>
-        <div>
-          <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24" step="0.25">
-          <span class="setting-unit">小时</span>
+      <div class="setting-grid">
+        <div class="setting-cell">
+          <span class="setting-label" title="每日标准工时">标准工时</span>
+          <div class="setting-control">
+            <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24" step="0.25">
+          </div>
         </div>
+        <div class="setting-cell">
+          <span class="setting-label" title="节前可提前的小时数">节前提前</span>
+          <div class="setting-control">
+            <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8" step="0.25">
+          </div>
+        </div>
+        <label class="setting-cell" for="autoCurrentMonth">
+          <span class="setting-label" title="自动选择当前月份数据">自动本月</span>
+          <span class="setting-control">
+            <input type="checkbox" class="setting-checkbox" id="autoCurrentMonth" checked>
+          </span>
+        </label>
+        <label class="setting-cell" for="includeToday">
+          <span class="setting-label" title="是否统计今天出勤数据">统计今天</span>
+          <span class="setting-control">
+            <input type="checkbox" class="setting-checkbox" id="includeToday">
+          </span>
+        </label>
       </div>
-      <div class="setting-row">
-        <span class="setting-label">
-          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM9 10H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2zm-8 4H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2z"/>
-          </svg>
-          节前可提前
-        </span>
-        <div>
-          <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8" step="0.25">
-          <span class="setting-unit">小时</span>
-        </div>
-      </div>
-      <label class="setting-row" for="autoCurrentMonth">
-        <span class="setting-label">
-          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7v-5z"/>
-          </svg>
-          自动选择本月
-        </span>
-        <div class="setting-control">
-          <span class="setting-unit">本月</span>
-          <input type="checkbox" class="setting-checkbox" id="autoCurrentMonth" checked>
-        </div>
-      </label>
-      <label class="setting-row" for="includeToday">
-        <span class="setting-label">
-          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-            <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zm-3.5-9.5l-5 5-2-2L7 14l3.5 3.5L17 11l-1.5-1.5z"/>
-          </svg>
-          是否统计今天出勤数据
-        </span>
-        <input type="checkbox" class="setting-checkbox" id="includeToday">
-      </label>
     </div>
 
     <!-- 操作卡片 -->
