@@ -9,6 +9,10 @@
   const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
+  function roundHours(value) {
+    return Math.round(value * 100) / 100;
+  }
+
   // ========== 节假日数据 ==========
   const HOLIDAY_EVES = {
     // 2025年
@@ -353,13 +357,13 @@
   uniqueRecords.forEach(r => {
     const restDayLabel = getRestDayLabel(r.date);
     const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-    const dailyStandard = getDailyStandardHours(r.date);
-    const nonLeaveTotal = r.workHours + r.publicOutHours + r.businessTripHours;
+    const dailyStandard = roundHours(getDailyStandardHours(r.date));
+    const nonLeaveTotal = roundHours(r.workHours + r.publicOutHours + r.businessTripHours);
     const hasLeave = (r.tags || []).length > 0;
-    const leaveHours = r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0);
-    const dailyTotal = nonLeaveTotal + leaveHours;
+    const leaveHours = roundHours(r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0));
+    const dailyTotal = roundHours(nonLeaveTotal + leaveHours);
     if (dailyTotal > 0) {
-      const diff = dailyTotal - dailyStandard;
+      const diff = roundHours(dailyTotal - dailyStandard);
       const surplus = diff >= 0 ? diff : 0;
       const deficit = diff < 0 ? Math.abs(diff) : 0;
 

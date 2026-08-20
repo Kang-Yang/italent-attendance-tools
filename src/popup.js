@@ -394,6 +394,10 @@ async function executeAttendanceStats(config) {
   const INCLUDE_TODAY = config.includeToday === true;
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
+  function roundHours(value) {
+    return Math.round(value * 100) / 100;
+  }
+
   const HOLIDAY_EVES = {
     '2024-12-31': '元旦前', '2025-01-27': '春节前', '2025-04-03': '清明节前',
     '2025-04-30': '劳动节前', '2025-05-30': '端午节前', '2025-09-30': '国庆节前',
@@ -1359,13 +1363,13 @@ async function executeAttendanceStats(config) {
   uniqueRecords.forEach(r => {
     const restDayLabel = getRestDayLabel(r.date);
     const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-    const dailyStandard = getDailyStandardHours(r.date);
-    const nonLeaveTotal = r.workHours + r.publicOutHours + (r.businessTripHours || 0);
+    const dailyStandard = roundHours(getDailyStandardHours(r.date));
+    const nonLeaveTotal = roundHours(r.workHours + r.publicOutHours + (r.businessTripHours || 0));
     const hasLeave = (r.tags || []).some(tag => tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假');
-    const leaveHours = r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0);
-    const dailyTotal = nonLeaveTotal + leaveHours;
+    const leaveHours = roundHours(r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0));
+    const dailyTotal = roundHours(nonLeaveTotal + leaveHours);
     if (dailyTotal > 0) {
-      const diff = dailyTotal - dailyStandard;
+      const diff = roundHours(dailyTotal - dailyStandard);
       const surplus = diff >= 0 ? diff : 0;
       const deficit = diff < 0 ? Math.abs(diff) : 0;
       totalSurplus += surplus; totalDeficit += deficit; totalExpectedHours += dailyStandard; totalLeaveHours += leaveHours;
