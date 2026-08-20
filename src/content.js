@@ -389,6 +389,8 @@
     }
   });
 
+  dailyDetails.sort((a, b) => b.date.localeCompare(a.date));
+
   const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours + totalLeaveHours;
   const totalActiveDays = dailyDetails.length;
   const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;

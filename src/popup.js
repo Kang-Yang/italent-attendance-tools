@@ -356,7 +356,7 @@ copyBtn.addEventListener('click', () => {
 日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '仅统计当月' : '页面当前筛选')}
 数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
 统计今天: ${config.includeToday ? '是' : '否'}
-应工时:   ${summary.expectedHours} 小时
+应出勤工时:   ${summary.expectedHours} 小时
 净富余:   ${parseFloat(summary.netSurplus) >= 0 ? '+' : ''}${summary.netSurplus} 小时
 =====================================
 每日明细:
@@ -1381,6 +1381,8 @@ async function executeAttendanceStats(config) {
       dailyDetails.push({ ...r, leaveHours, dailyTotal, dailyStandard, holidayEve, restDayLabel, surplus, deficit });
     }
   });
+
+  dailyDetails.sort((a, b) => b.date.localeCompare(a.date));
 
   const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours + totalLeaveHours;
   const totalActiveDays = dailyDetails.length;
