@@ -244,14 +244,18 @@ function displayResult(result) {
 
   // 更新统计数字
   totalHoursEl.textContent = `${summary.grandTotalHours}h`;
+  totalHoursEl.title = `${summary.grandTotalHours} 小时`;
   workDaysEl.textContent = `${summary.totalActiveDays}天`;
+  workDaysEl.title = `${summary.totalActiveDays} 天`;
   expectedHoursEl.textContent = `${summary.expectedHours}h`;
+  expectedHoursEl.title = `${summary.expectedHours} 小时`;
 
   const netSurplus = parseFloat(summary.netSurplus);
   const sign = netSurplus >= 0 ? '+' : '-';
   const hmFormat = formatHoursToHM(netSurplus);
   netSurplusEl.textContent = `${sign}${hmFormat}`;
   netSurplusEl.className = `stat-value ${netSurplus >= 0 ? 'positive' : 'negative'}`;
+  netSurplusEl.title = `${sign}${summary.netSurplus} 小时`;
 
   // 更新净富余卡片样式
   const surplusCard = document.getElementById('surplusCard');
@@ -349,7 +353,7 @@ copyBtn.addEventListener('click', () => {
 总工时:   ${summary.grandTotalHours} 小时
 
 标准工时: ${config.standardHoursPerDay} 小时/天
-日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '自动本月' : '页面当前筛选')}
+日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '仅统计当月' : '页面当前筛选')}
 数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
 统计今天: ${config.includeToday ? '是' : '否'}
 应工时:   ${summary.expectedHours} 小时
