@@ -377,15 +377,15 @@
     /* ========== 统计网格 ========== */
     .stats-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
       margin-bottom: 16px;
     }
 
     .stat-card {
       background: var(--bg-primary);
-      border-radius: var(--radius-md);
-      padding: 14px;
+      border-radius: var(--radius-sm);
+      padding: 8px 4px;
       text-align: center;
       position: relative;
       overflow: hidden;
@@ -397,7 +397,7 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 3px;
+      height: 2px;
       background: var(--primary-gradient);
       opacity: 0.6;
     }
@@ -415,28 +415,20 @@
     }
 
     .stat-icon {
-      width: 32px;
-      height: 32px;
-      margin: 0 auto 8px;
-      background: var(--bg-card);
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: var(--shadow-sm);
+      display: none;
     }
 
     .stat-icon svg {
-      width: 16px;
-      height: 16px;
       fill: var(--primary-color);
     }
 
     .stat-value {
-      font-size: 20px;
+      font-size: 14px;
       font-weight: 700;
       color: var(--text-primary);
       font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+      overflow-wrap: anywhere;
     }
 
     .stat-value.positive { color: var(--success-color); }
@@ -449,10 +441,13 @@
     }
 
     .stat-label {
-      font-size: 11px;
+      font-size: 10px;
       color: var(--text-muted);
-      margin-top: 4px;
+      margin-top: 2px;
       font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     /* ========== 明细列表 ========== */
