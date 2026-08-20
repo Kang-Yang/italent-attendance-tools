@@ -268,6 +268,12 @@
       outline-offset: 2px;
     }
 
+    .setting-actions {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-color);
+    }
+
     /* ========== 按钮样式 ========== */
     .btn {
       width: 100%;
@@ -327,11 +333,11 @@
     /* ========== 状态提示 ========== */
     .status {
       text-align: center;
-      padding: 12px;
-      font-size: 13px;
+      padding: 6px 8px;
+      font-size: 12px;
       color: var(--text-secondary);
       border-radius: var(--radius-sm);
-      margin-top: 12px;
+      margin-top: 8px;
     }
 
     .status.error {
@@ -777,9 +783,37 @@
 
     .hidden { display: none !important; }
 
-    /* ========== 复制按钮区域 ========== */
-    .action-bar {
-      margin-top: 14px;
+    /* ========== 每日明细头部 ========== */
+    .detail-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .detail-header .card-title {
+      margin-bottom: 0;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .detail-header .btn {
+      width: auto;
+      min-height: 30px;
+      padding: 5px 9px;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      gap: 5px;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .detail-header .btn svg {
+      display: block;
+      flex-shrink: 0;
+      width: 14px;
+      height: 14px;
     }
   </style>
 </head>
@@ -831,17 +865,16 @@
           </span>
         </label>
       </div>
-    </div>
 
-    <!-- 操作卡片 -->
-    <div class="card">
-      <button class="btn btn-primary" id="startBtn">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
-        </svg>
-        开始统计
-      </button>
-      <div class="status hidden" id="statusText"></div>
+      <div class="setting-actions">
+        <button class="btn btn-primary" id="startBtn">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+          </svg>
+          开始统计
+        </button>
+        <div class="status hidden" id="statusText"></div>
+      </div>
     </div>
 
     <!-- 结果卡片 -->
@@ -892,15 +925,13 @@
         </div>
       </div>
 
-      <div class="card-title">
-        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/>
-        </svg>
-        每日明细
-      </div>
-      <div class="detail-list" id="detailList"></div>
-
-      <div class="action-bar">
+      <div class="detail-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/>
+          </svg>
+          每日明细
+        </div>
         <button class="btn btn-secondary" id="copyBtn">
           <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
             <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
@@ -908,6 +939,7 @@
           复制报告
         </button>
       </div>
+      <div class="detail-list" id="detailList"></div>
     </div>
   </div>
 

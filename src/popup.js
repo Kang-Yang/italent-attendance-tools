@@ -207,8 +207,6 @@ startBtn.addEventListener('click', async () => {
       } else {
         lastResult = result;
         displayResult(lastResult);
-        const sourceText = lastResult.config && lastResult.config.dataSource === 'api' ? '接口读取' : '页面采集';
-        showStatus(`统计完成（${sourceText}）`, 'success');
       }
     } else {
       showStatus('统计失败，请确保在出勤页面', 'error');
@@ -355,7 +353,7 @@ copyBtn.addEventListener('click', () => {
 标准工时: ${config.standardHoursPerDay} 小时/天
 日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '仅统计当月' : '页面当前筛选')}
 数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
-统计今天: ${config.includeToday ? '是' : '否'}
+${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${config.dataSourceDetail}\n` : ''}统计今天: ${config.includeToday ? '是' : '否'}
 应出勤工时:   ${summary.expectedHours} 小时
 净富余:   ${parseFloat(summary.netSurplus) >= 0 ? '+' : ''}${summary.netSurplus} 小时
 =====================================
@@ -1399,6 +1397,7 @@ async function executeAttendanceStats(config) {
         ? `${apiTargetRange.startDate} ~ ${apiTargetRange.endDate}`
         : '页面当前筛选',
       dataSource,
+      dataSourceDetail: dataSource === 'api' ? null : apiError || '页面采集',
       includeToday: INCLUDE_TODAY
     },
     summary: {
