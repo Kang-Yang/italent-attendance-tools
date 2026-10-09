@@ -8,6 +8,9 @@ const startBtn = document.getElementById('startBtn');
 const statusText = document.getElementById('statusText');
 const resultCard = document.getElementById('resultCard');
 const settingsCard = document.getElementById('settingsCard');
+const todayFirstCardEl = document.getElementById('todayFirstCard');
+const todayFirstCardValueEl = document.getElementById('todayFirstCardValue');
+const todayFirstCardRefreshBtn = document.getElementById('todayFirstCardRefresh');
 const standardHoursInput = document.getElementById('standardHours');
 const earlyLeaveHoursInput = document.getElementById('earlyLeaveHours');
 const autoCurrentMonthCheckbox = document.getElementById('autoCurrentMonth');
@@ -48,6 +51,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   } catch (e) {
     console.log('加载设置失败:', e);
   }
+
+  loadTodayFirstCard();
 });
 
 [standardHoursInput, earlyLeaveHoursInput].forEach(input => {
@@ -156,6 +161,112 @@ function hideStatus() {
   statusText.classList.add('hidden');
 }
 
+function formatFirstCardTime(value) {
+  const text = String(value || '').trim();
+  const timeMatch = text.match(/\d{2}:\d{2}:\d{2}/);
+  return timeMatch ? timeMatch[0] : text || '--';
+}
+
+function setTodayFirstCardState(value, options = {}) {
+  if (!todayFirstCardEl || !todayFirstCardValueEl) return;
+
+  const { muted = false, loading = false, title = '今日原始首卡时间' } = options;
+  todayFirstCardValueEl.textContent = value || '--';
+  todayFirstCardEl.title = title;
+  todayFirstCardEl.classList.toggle('is-muted', muted);
+  todayFirstCardEl.classList.toggle('is-loading', loading);
+  if (todayFirstCardRefreshBtn) {
+    todayFirstCardRefreshBtn.disabled = loading;
+  }
+}
+
+async function findITalentTabForLookup() {
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (activeTab && isAllowedITalentUrl(activeTab.url)) return activeTab;
+
+  const tabs = await chrome.tabs.query({ url: ['https://*.italent.cn/*'] });
+  return tabs.find(tab => isAllowedITalentUrl(tab.url)) || null;
+}
+
+let todayFirstCardLoading = false;
+
+async function loadTodayFirstCard() {
+  if (todayFirstCardLoading) return;
+  todayFirstCardLoading = true;
+
+  setTodayFirstCardState('读取中...', {
+    muted: true,
+    loading: true,
+    title: '正在读取今日原始首卡时间'
+  });
+
+  try {
+    const tab = await findITalentTabForLookup();
+    if (!tab) {
+      setTodayFirstCardState('需打开 iTalent', {
+        muted: true,
+        title: '需要打开任意 iTalent 页面以读取登录态'
+      });
+      return;
+    }
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: executeAttendanceStats,
+      args: [{ lookupTodayFirstCard: true }]
+    });
+
+    const result = results && results[0] && results[0].result;
+    if (!result || result.error) {
+      setTodayFirstCardState('暂不可用', {
+        muted: true,
+        title: result && result.error ? `读取失败：${result.error}` : '今日首卡读取失败'
+      });
+      return;
+    }
+
+    if (result.firstCard && result.firstCard !== '--') {
+      setTodayFirstCardState(formatFirstCardTime(result.firstCard), {
+        title: `今日原始首卡时间：${result.firstCard}`
+      });
+    } else {
+      setTodayFirstCardState('暂无记录', {
+        muted: true,
+        title: '暂无今日打卡记录'
+      });
+    }
+  } catch (error) {
+    console.error('读取今日首卡失败:', error);
+    setTodayFirstCardState('暂不可用', {
+      muted: true,
+      title: `读取失败：${error.message || String(error)}`
+    });
+  } finally {
+    todayFirstCardLoading = false;
+  }
+}
+
+if (todayFirstCardRefreshBtn) {
+  todayFirstCardRefreshBtn.addEventListener('click', () => {
+    loadTodayFirstCard();
+  });
+}
+
+function updateTodayFirstCardFromResult(result) {
+  if (!result || result.todayFirstCard === undefined || result.todayFirstCard === null) return;
+
+  if (result.todayFirstCard && result.todayFirstCard !== '--') {
+    setTodayFirstCardState(formatFirstCardTime(result.todayFirstCard), {
+      title: `今日原始首卡时间：${result.todayFirstCard}`
+    });
+  } else {
+    setTodayFirstCardState('暂无记录', {
+      muted: true,
+      title: '暂无今日打卡记录'
+    });
+  }
+}
+
 // 开始统计
 startBtn.addEventListener('click', async () => {
   // 保存设置
@@ -176,11 +287,11 @@ startBtn.addEventListener('click', async () => {
   resultCard.classList.remove('show');
 
   try {
-    // 获取当前标签页
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    // 查找可用的 iTalent 标签页：优先当前标签页，否则取任意已打开的 iTalent 页面
+    const tab = await findITalentTabForLookup();
 
-    // 检查是否在 iTalent 页面
-    if (!tab.url || !isAllowedITalentUrl(tab.url)) {
+    // 检查是否存在可用的 iTalent 页面
+    if (!tab) {
       showStatus('请先打开 iTalent 出勤页面', 'error');
       return;
     }
@@ -207,6 +318,7 @@ startBtn.addEventListener('click', async () => {
       } else {
         lastResult = result;
         displayResult(lastResult);
+        updateTodayFirstCardFromResult(result);
       }
     } else {
       showStatus('统计失败，请确保在出勤页面', 'error');
@@ -275,7 +387,15 @@ function displayResult(result) {
 
   // 更新明细列表
   detailListEl.innerHTML = '';
-  records.forEach(r => {
+
+  if (!records || records.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'detail-empty';
+    empty.textContent = '暂无出勤记录';
+    detailListEl.appendChild(empty);
+  }
+
+  (records || []).forEach(r => {
     const item = document.createElement('div');
     item.className = 'detail-item';
 
@@ -353,7 +473,7 @@ copyBtn.addEventListener('click', () => {
 标准工时: ${config.standardHoursPerDay} 小时/天
 日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '仅统计当月' : '页面当前筛选')}
 数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
-${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${config.dataSourceDetail}\n` : ''}统计今天: ${config.includeToday ? '是' : '否'}
+${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${config.dataSourceDetail}\n` : ''}包含今天: ${config.includeToday ? '是' : '否'}
 应出勤工时:   ${summary.expectedHours} 小时
 净富余:   ${parseFloat(summary.netSurplus) >= 0 ? '+' : ''}${summary.netSurplus} 小时
 =====================================
@@ -394,6 +514,7 @@ async function executeAttendanceStats(config) {
   const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
   const AUTO_CURRENT_MONTH = config.autoCurrentMonth !== false;
   const INCLUDE_TODAY = config.includeToday === true;
+  const TODAY_LOOKUP_ONLY = config.lookupTodayFirstCard === true;
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
   function roundHours(value) {
@@ -787,6 +908,36 @@ async function executeAttendanceStats(config) {
         staffIdDetected: Boolean(getCurrentStaffId())
       }
     };
+  }
+
+  if (TODAY_LOOKUP_ONLY) {
+    const date = getTodayDateString();
+
+    try {
+      const apiResult = await fetchAttendanceRecordsFromApi({
+        startDate: date,
+        endDate: date
+      });
+      const todayRecord = apiResult.records.find(record => record.date === date) || null;
+
+      return {
+        mode: 'todayFirstCard',
+        date,
+        firstCard: todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--',
+        lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
+        source: 'api',
+        debug: apiResult.debug
+      };
+    } catch (error) {
+      return {
+        mode: 'todayFirstCard',
+        date,
+        firstCard: '--',
+        lastCard: '--',
+        source: 'api',
+        error: error.message || String(error)
+      };
+    }
   }
 
   function isVisibleElement(el) {
@@ -1339,6 +1490,9 @@ async function executeAttendanceStats(config) {
   }
 
   const todayDate = getTodayDateString();
+  const todayRecord = allRecordsMap.get(todayDate) || null;
+  const todayInTargetRange = !apiTargetRange ||
+    (todayDate >= apiTargetRange.startDate && todayDate <= apiTargetRange.endDate);
   const uniqueRecords = Array.from(allRecordsMap.values())
     .filter(r => {
       const inSelectedRange = !apiTargetRange ||
@@ -1388,6 +1542,12 @@ async function executeAttendanceStats(config) {
   const netSurplus = totalSurplus - totalDeficit;
 
   return {
+    todayFirstCard: todayInTargetRange
+      ? (todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--')
+      : null,
+    todayLastCard: todayInTargetRange
+      ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
+      : null,
     config: {
       standardHoursPerDay: STANDARD_HOURS,
       holidayEveStandardHours: HOLIDAY_EVE_STANDARD,

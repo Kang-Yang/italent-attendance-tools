@@ -2,10 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=380, initial-scale=1.0">
+  <meta name="viewport" content="width=400, initial-scale=1.0">
   <title>出勤统计</title>
   <style>
     :root {
+      color-scheme: light dark;
       --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
       --primary-color: #667eea;
       --primary-dark: #5a67d8;
@@ -98,7 +99,7 @@
     .header-text h1 {
       font-size: 16px;
       font-weight: 600;
-      letter-spacing: -0.02em;
+      letter-spacing: 0;
     }
 
     /* ========== 主内容区 ========== */
@@ -117,16 +118,12 @@
       transition: box-shadow 0.2s ease;
     }
 
-    .card:hover {
-      box-shadow: var(--shadow-md);
-    }
-
     .card-title {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
-      color: var(--text-muted);
+      color: var(--text-secondary);
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.4px;
       margin-bottom: 12px;
       display: flex;
       align-items: center;
@@ -136,61 +133,79 @@
     .card-title svg {
       width: 14px;
       height: 14px;
-      fill: var(--text-muted);
+      fill: var(--text-secondary);
     }
 
     /* ========== 设置区域 ========== */
-    .setting-grid {
+    .setting-section-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 2px 0 10px;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .setting-section-title::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border-color);
+    }
+
+    .setting-groups {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 16px;
-      row-gap: 8px;
-      position: relative;
+      column-gap: 18px;
     }
 
-    .setting-grid::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 50%;
-      border-top: 1px solid var(--border-color);
-      pointer-events: none;
+    .setting-group {
+      min-width: 0;
     }
 
-    .setting-grid::after {
-      content: '';
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 50%;
-      border-left: 1px solid var(--border-color);
-      pointer-events: none;
+    .setting-group-title {
+      margin: 0 0 6px;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      line-height: 1.2;
     }
 
-    .setting-cell {
+    .setting-row {
       display: flex;
+      min-height: 37px;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      min-height: 48px;
+      gap: 6px;
+      border-bottom: 1px solid #f1f5f9;
     }
 
-    .setting-label {
-      font-size: 12px;
+    .setting-row:last-child {
+      border-bottom: none;
+    }
+
+    .setting-row-label {
+      min-width: 0;
       color: var(--text-secondary);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 22px;
-      line-height: 1.25;
+      font-size: 12px;
+      line-height: 1.2;
       white-space: nowrap;
     }
 
+    .setting-row-control {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 5px;
+    }
+
     .setting-input {
-      width: 60px;
-      height: 36px;
-      padding: 6px 10px;
+      width: 56px;
+      height: 32px;
+      padding: 4px 8px;
       border: 1px solid var(--border-color);
       border-radius: var(--radius-sm);
       font-size: 13px;
@@ -208,24 +223,11 @@
       background: var(--bg-card);
     }
 
-    .setting-cell .setting-label {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .setting-control {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      min-height: 36px;
-      gap: 8px;
-      flex: 0 0 auto;
-    }
-
     .setting-unit {
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-left: 4px;
+      width: 24px;
+      color: var(--text-secondary);
+      font-size: 11px;
+      white-space: nowrap;
     }
 
     .setting-checkbox {
@@ -266,6 +268,105 @@
     .setting-checkbox:focus-visible {
       outline: 2px solid var(--primary-color);
       outline-offset: 2px;
+    }
+
+    .today-first-card {
+      display: flex;
+      min-height: 40px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 0 8px 0 12px;
+      border: 1px solid #dbeafe;
+      border-radius: 8px;
+      background: #eef2ff;
+    }
+
+    .today-first-card-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #4f46e5;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .today-first-card-label svg {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+    }
+
+    .today-first-card-value {
+      color: #3730a3;
+      font-size: 14px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+
+    .today-first-card-main {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .today-first-card-refresh {
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #6366f1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .today-first-card-refresh:hover {
+      background: rgba(99, 102, 241, 0.14);
+      color: #4338ca;
+    }
+
+    .today-first-card-refresh:focus-visible {
+      outline: 2px solid #6366f1;
+      outline-offset: 1px;
+    }
+
+    .today-first-card-refresh:disabled {
+      cursor: default;
+      color: #a5b4fc;
+    }
+
+    .today-first-card-refresh svg {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+    }
+
+    .today-first-card.is-loading .today-first-card-refresh svg {
+      animation: spin 0.9s linear infinite;
+    }
+
+    .today-first-card.is-muted .today-first-card-value {
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .today-first-card.is-loading .today-first-card-value {
+      animation: softPulse 1.1s ease-in-out infinite;
+    }
+
+    @keyframes softPulse {
+      0%,
+      100% { opacity: 0.55; }
+      50% { opacity: 1; }
     }
 
     .setting-actions {
@@ -815,6 +916,147 @@
       width: 14px;
       height: 14px;
     }
+
+    /* ========== 空状态 ========== */
+    .detail-empty {
+      padding: 18px 14px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    /* ========== 减少动态效果 ========== */
+    @media (prefers-reduced-motion: reduce) {
+      .result {
+        animation: none;
+      }
+
+      .today-first-card.is-loading .today-first-card-value {
+        animation: none;
+        opacity: 1;
+      }
+
+      .card,
+      .btn,
+      .setting-input,
+      .setting-checkbox,
+      .setting-checkbox::after,
+      .today-first-card-refresh {
+        transition: none;
+      }
+
+      .btn-primary:hover,
+      .btn-primary:active {
+        transform: none;
+      }
+    }
+
+    /* ========== 深色模式 ========== */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --primary-color: #818cf8;
+        --primary-dark: #6366f1;
+        --success-color: #34d399;
+        --success-bg: #064e3b;
+        --danger-color: #f87171;
+        --danger-bg: #7f1d1d;
+        --warning-color: #fbbf24;
+        --warning-bg: #78350f;
+        --text-primary: #e5e7eb;
+        --text-secondary: #9ca3af;
+        --text-muted: #6b7280;
+        --bg-primary: #0f172a;
+        --bg-card: #1e293b;
+        --border-color: #334155;
+        --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+        --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
+        --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5), 0 4px 6px -4px rgb(0 0 0 / 0.5);
+      }
+
+      .setting-row {
+        border-bottom-color: rgba(148, 163, 184, 0.16);
+      }
+
+      .today-first-card {
+        border-color: rgba(129, 140, 248, 0.4);
+        background: rgba(99, 102, 241, 0.16);
+      }
+
+      .today-first-card-label {
+        color: #a5b4fc;
+      }
+
+      .today-first-card-value {
+        color: #c7d2fe;
+      }
+
+      .today-first-card-refresh {
+        color: #a5b4fc;
+      }
+
+      .today-first-card-refresh:hover {
+        background: rgba(129, 140, 248, 0.2);
+        color: #e0e7ff;
+      }
+
+      .today-first-card-refresh:disabled {
+        color: #4f46e5;
+      }
+
+      .btn-primary:disabled {
+        background: #334155;
+        color: #94a3b8;
+      }
+
+      .stat-card.total {
+        background: rgba(37, 99, 235, 0.18);
+      }
+
+      .stat-card.total .stat-value {
+        color: #93c5fd;
+      }
+
+      .stat-card.days {
+        background: rgba(5, 150, 105, 0.18);
+      }
+
+      .stat-card.days .stat-value {
+        color: #6ee7b7;
+      }
+
+      .stat-card.expected {
+        background: rgba(217, 119, 6, 0.18);
+      }
+
+      .stat-card.expected .stat-value {
+        color: #fcd34d;
+      }
+
+      .tag-public-out {
+        background: #1e3a8a;
+        color: #bfdbfe;
+      }
+
+      .tag-sign-fix {
+        background: #4c1d95;
+        color: #ddd6fe;
+      }
+
+      .tag-business-trip {
+        background: #064e3b;
+        color: #a7f3d0;
+      }
+
+      .tag-leave {
+        background: #7c2d12;
+        color: #fed7aa;
+      }
+
+      .tag-overtime {
+        background: #831843;
+        color: #fbcfe8;
+      }
+    }
   </style>
 </head>
 <body>
@@ -831,39 +1073,67 @@
   </div>
 
   <div class="main">
-    <!-- 设置卡片 -->
+    <!-- 统计卡片 -->
     <div class="card" id="settingsCard">
       <div class="card-title">
         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-          <path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/>
         </svg>
-        参数设置
+        出勤统计
       </div>
-      <div class="setting-grid">
-        <div class="setting-cell">
-          <span class="setting-label" title="每日标准工时">标准工时</span>
-          <div class="setting-control">
-            <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24" step="0.25">
+
+      <div class="today-first-card" id="todayFirstCard" title="今日原始首卡时间">
+        <span class="today-first-card-label">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5.25 3.15 1-1.64-4.25-2.53V7z"/>
+          </svg>
+          今日首卡
+        </span>
+        <span class="today-first-card-main">
+          <span class="today-first-card-value" id="todayFirstCardValue" role="status" aria-live="polite">读取中...</span>
+          <button type="button" class="today-first-card-refresh" id="todayFirstCardRefresh" aria-label="刷新今日首卡" title="刷新今日首卡">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+            </svg>
+          </button>
+        </span>
+      </div>
+
+      <h2 class="setting-section-title">参数设置</h2>
+      <div class="setting-groups">
+        <section class="setting-group" aria-labelledby="calculationRuleTitle">
+          <h3 class="setting-group-title" id="calculationRuleTitle">计算规则</h3>
+          <div class="setting-row">
+            <label class="setting-row-label" for="standardHours" title="每日标准工时">标准工时</label>
+            <span class="setting-row-control">
+              <input type="number" class="setting-input" id="standardHours" value="9" min="1" max="24" step="1" aria-describedby="standardHoursUnit">
+              <span class="setting-unit" id="standardHoursUnit">小时</span>
+            </span>
           </div>
-        </div>
-        <div class="setting-cell">
-          <span class="setting-label" title="节前可提前的小时数">节前提前</span>
-          <div class="setting-control">
-            <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8" step="0.25">
+          <div class="setting-row">
+            <label class="setting-row-label" for="earlyLeaveHours" title="节假日前一天的提前下班时长">节前提前</label>
+            <span class="setting-row-control">
+              <input type="number" class="setting-input" id="earlyLeaveHours" value="2" min="0" max="8" step="1" aria-describedby="earlyLeaveHoursUnit">
+              <span class="setting-unit" id="earlyLeaveHoursUnit">小时</span>
+            </span>
           </div>
-        </div>
-        <label class="setting-cell" for="autoCurrentMonth">
-          <span class="setting-label" title="勾选后仅统计当月；不勾选则按页面当前筛选范围统计">仅统计当月</span>
-          <span class="setting-control">
-            <input type="checkbox" class="setting-checkbox" id="autoCurrentMonth" checked>
-          </span>
-        </label>
-        <label class="setting-cell" for="includeToday">
-          <span class="setting-label" title="是否统计今天出勤数据">统计今天</span>
-          <span class="setting-control">
-            <input type="checkbox" class="setting-checkbox" id="includeToday">
-          </span>
-        </label>
+        </section>
+
+        <section class="setting-group" aria-labelledby="statisticsRangeTitle">
+          <h3 class="setting-group-title" id="statisticsRangeTitle">统计范围</h3>
+          <label class="setting-row" for="autoCurrentMonth">
+            <span class="setting-row-label" title="勾选后仅统计当月；不勾选则按页面当前筛选范围统计">仅统计当月</span>
+            <span class="setting-row-control">
+              <input type="checkbox" class="setting-checkbox" id="autoCurrentMonth" checked>
+            </span>
+          </label>
+          <label class="setting-row" for="includeToday">
+            <span class="setting-row-label" title="是否将今天纳入统计范围">包含今天</span>
+            <span class="setting-row-control">
+              <input type="checkbox" class="setting-checkbox" id="includeToday">
+            </span>
+          </label>
+        </section>
       </div>
 
       <div class="setting-actions">
