@@ -35,6 +35,8 @@ const detailListEl = document.getElementById('detailList');
 
 // 存储统计结果
 let lastResult = null;
+const ITALENT_HOME_URL = 'https://www.italent.cn/';
+let lastITalentUrl = ITALENT_HOME_URL;
 
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
@@ -43,16 +45,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       versionText.textContent = `v${chrome.runtime.getManifest().version}`;
     }
 
-    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'autoCurrentMonth', 'includeToday']);
+    const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'autoCurrentMonth', 'includeToday', 'lastITalentUrl']);
     if (saved.standardHours !== undefined) standardHoursInput.value = saved.standardHours;
     if (saved.earlyLeaveHours !== undefined) earlyLeaveHoursInput.value = saved.earlyLeaveHours;
     autoCurrentMonthCheckbox.checked = saved.autoCurrentMonth !== false;
     includeTodayCheckbox.checked = saved.includeToday === true;
+    if (isAllowedITalentUrl(saved.lastITalentUrl)) {
+      lastITalentUrl = saved.lastITalentUrl;
+    }
   } catch (e) {
     console.log('加载设置失败:', e);
   }
 
-  loadTodayFirstCard();
+  runStatistics({ auto: true });
 });
 
 [standardHoursInput, earlyLeaveHoursInput].forEach(input => {
@@ -156,9 +161,37 @@ function showStatus(message, type = 'info') {
   statusText.classList.remove('hidden');
 }
 
+function showITalentRequiredStatus() {
+  statusText.textContent = '请先打开 ';
+
+  const link = document.createElement('a');
+  link.href = lastITalentUrl;
+  link.textContent = 'iTalent 出勤页面';
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    chrome.tabs.create({ url: lastITalentUrl });
+  });
+
+  statusText.appendChild(link);
+  statusText.appendChild(document.createTextNode('，打开后重新打开扩展即可统计'));
+  statusText.className = 'status error';
+  statusText.classList.remove('hidden');
+}
+
 // 隐藏状态
 function hideStatus() {
   statusText.classList.add('hidden');
+}
+
+async function rememberITalentUrl(url) {
+  if (!isAllowedITalentUrl(url)) return;
+
+  lastITalentUrl = url;
+  try {
+    await chrome.storage.local.set({ lastITalentUrl: url });
+  } catch (e) {
+    console.log('保存 iTalent 页面地址失败:', e);
+  }
 }
 
 function formatFirstCardTime(value) {
@@ -253,7 +286,15 @@ if (todayFirstCardRefreshBtn) {
 }
 
 function updateTodayFirstCardFromResult(result) {
-  if (!result || result.todayFirstCard === undefined || result.todayFirstCard === null) return;
+  if (!result || result.todayFirstCard === undefined) return;
+
+  if (result.todayFirstCard === null) {
+    setTodayFirstCardState('不在范围', {
+      muted: true,
+      title: '今天不在当前统计范围内'
+    });
+    return;
+  }
 
   if (result.todayFirstCard && result.todayFirstCard !== '--') {
     setTodayFirstCardState(formatFirstCardTime(result.todayFirstCard), {
@@ -267,8 +308,14 @@ function updateTodayFirstCardFromResult(result) {
   }
 }
 
+let statisticsLoading = false;
+
 // 开始统计
-startBtn.addEventListener('click', async () => {
+async function runStatistics(options = {}) {
+  const { auto = false } = options;
+  if (statisticsLoading) return;
+  statisticsLoading = true;
+
   // 保存设置
   await saveSettings();
 
@@ -285,6 +332,11 @@ startBtn.addEventListener('click', async () => {
   startBtn.innerHTML = '<span class="loading"></span>正在统计...';
   hideStatus();
   resultCard.classList.remove('show');
+  setTodayFirstCardState('读取中...', {
+    muted: true,
+    loading: true,
+    title: '正在通过统计接口读取今日原始首卡时间'
+  });
 
   try {
     // 查找可用的 iTalent 标签页：优先当前标签页，否则取任意已打开的 iTalent 页面
@@ -292,9 +344,17 @@ startBtn.addEventListener('click', async () => {
 
     // 检查是否存在可用的 iTalent 页面
     if (!tab) {
-      showStatus('请先打开 iTalent 出勤页面', 'error');
+      showITalentRequiredStatus();
+      if (auto) {
+        setTodayFirstCardState('需打开 iTalent', {
+          muted: true,
+          title: '需要打开任意 iTalent 页面以自动统计'
+        });
+      }
       return;
     }
+
+    rememberITalentUrl(tab.url);
 
     // 注入并执行脚本
     const results = await chrome.scripting.executeScript({
@@ -310,8 +370,16 @@ startBtn.addEventListener('click', async () => {
       if (result.error === 'MISSING_COLUMNS') {
         const missingCols = result.missing.join('、');
         showStatus(`请在 iTalent 表格中显示以下列：${missingCols}`, 'error');
+        setTodayFirstCardState('暂不可用', {
+          muted: true,
+          title: `统计失败：缺少列 ${missingCols}`
+        });
       } else if (result.error === 'DATE_FILTER_FAILED') {
         showStatus(result.message || '自动设置考勤日期失败，请关闭“自动选择本月”后手动选择日期', 'error');
+        setTodayFirstCardState('暂不可用', {
+          muted: true,
+          title: '统计日期筛选失败，未能读取今日首卡'
+        });
         if (result.debug) {
           console.log('自动设置考勤日期失败诊断:', result.debug);
         }
@@ -322,16 +390,29 @@ startBtn.addEventListener('click', async () => {
       }
     } else {
       showStatus('统计失败，请确保在出勤页面', 'error');
+      setTodayFirstCardState('暂不可用', {
+        muted: true,
+        title: '统计脚本未返回结果'
+      });
     }
 
   } catch (error) {
     console.error('统计错误:', error);
     showStatus(`错误: ${error.message}`, 'error');
+    setTodayFirstCardState('暂不可用', {
+      muted: true,
+      title: `统计失败：${error.message || String(error)}`
+    });
   } finally {
     // 恢复按钮状态
+    statisticsLoading = false;
     startBtn.disabled = false;
     startBtn.innerHTML = startBtnContent;
   }
+}
+
+startBtn.addEventListener('click', () => {
+  runStatistics();
 });
 
 // 小时转换为 "Xh Ym" 格式
