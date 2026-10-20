@@ -213,6 +213,29 @@ function setTodayFirstCardState(value, options = {}) {
   }
 }
 
+// 应用首卡信息：公出/出差早于原始首卡时，以更早的公出/出差开始时间为准
+function applyFirstCardInfo(info, rawValue) {
+  if (!info || !info.text || info.text === '--') {
+    setTodayFirstCardState('暂无记录', {
+      muted: true,
+      title: '暂无今日打卡记录'
+    });
+    return;
+  }
+
+  if (info.source && info.source !== '原始首卡' && info.reference) {
+    const rawPart = info.rawText ? `，原始首卡 ${info.rawText}` : '';
+    setTodayFirstCardState(info.text, {
+      title: `今日首卡：${info.text}（${info.source} ${info.reference}${rawPart}）`
+    });
+    return;
+  }
+
+  setTodayFirstCardState(info.text, {
+    title: `今日原始首卡时间：${rawValue || info.text}`
+  });
+}
+
 async function findITalentTabForLookup() {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (activeTab && isAllowedITalentUrl(activeTab.url)) return activeTab;
@@ -258,7 +281,9 @@ async function loadTodayFirstCard() {
       return;
     }
 
-    if (result.firstCard && result.firstCard !== '--') {
+    if (result.firstCardInfo) {
+      applyFirstCardInfo(result.firstCardInfo, result.firstCard);
+    } else if (result.firstCard && result.firstCard !== '--') {
       setTodayFirstCardState(formatFirstCardTime(result.firstCard), {
         title: `今日原始首卡时间：${result.firstCard}`
       });
@@ -296,7 +321,9 @@ function updateTodayFirstCardFromResult(result) {
     return;
   }
 
-  if (result.todayFirstCard && result.todayFirstCard !== '--') {
+  if (result.todayFirstCardInfo) {
+    applyFirstCardInfo(result.todayFirstCardInfo, result.todayFirstCard);
+  } else if (result.todayFirstCard && result.todayFirstCard !== '--') {
     setTodayFirstCardState(formatFirstCardTime(result.todayFirstCard), {
       title: `今日原始首卡时间：${result.todayFirstCard}`
     });
@@ -730,6 +757,67 @@ async function executeAttendanceStats(config) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  // 从 "HH:MM[:SS]" 或带日期的时间中提取时刻，统一为 { minutes, text }
+  function parseClockTime(value) {
+    const match = String(value || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!match) return null;
+    const h = Number(match[1]);
+    const m = Number(match[2]);
+    const s = Number(match[3] || 0);
+    if (h > 23 || m > 59 || s > 59) return null;
+    return {
+      minutes: h * 60 + m,
+      text: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    };
+  }
+
+  // 拆分 "08:00-12:00, 13:00-14:00" 形式的已通过时段，返回各段起止时间
+  function parseApprovedRanges(timeText) {
+    if (!timeText) return [];
+    return String(timeText).split(',').map(part => {
+      const match = part.trim().match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,2}:\d{2}(?::\d{2})?)/);
+      return match ? { start: match[1], end: match[2] } : null;
+    }).filter(Boolean);
+  }
+
+  // 计算今日有效首卡：原始首卡与已通过公出/出差开始时间取最早的一个
+  function buildFirstCardInfo(firstCard, publicOutTime, businessTripTime) {
+    const raw = parseClockTime(firstCard);
+    const candidates = [];
+    if (raw) candidates.push({ minutes: raw.minutes, text: raw.text, source: '原始首卡', reference: '' });
+
+    [['公出', publicOutTime], ['出差', businessTripTime]].forEach(([label, timeText]) => {
+      parseApprovedRanges(timeText).forEach(range => {
+        const start = parseClockTime(range.start);
+        if (start) {
+          candidates.push({
+            minutes: start.minutes,
+            text: start.text,
+            source: label,
+            reference: `${range.start}-${range.end}`
+          });
+        }
+      });
+    });
+
+    if (candidates.length === 0) {
+      return {
+        text: firstCard && firstCard !== '--' ? String(firstCard) : '--',
+        source: '原始首卡',
+        reference: '',
+        rawText: ''
+      };
+    }
+
+    const earliest = candidates.reduce((min, item) => (item.minutes < min.minutes ? item : min));
+    return {
+      text: earliest.text,
+      source: earliest.source,
+      reference: earliest.reference,
+      rawText: raw ? raw.text : ''
+    };
+  }
+
   function calculateApprovedLeave(remark) {
     let hours = 0;
     const times = [];
@@ -1005,6 +1093,11 @@ async function executeAttendanceStats(config) {
         mode: 'todayFirstCard',
         date,
         firstCard: todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--',
+        firstCardInfo: buildFirstCardInfo(
+          todayRecord && todayRecord.firstCard,
+          todayRecord && todayRecord.publicOutTime,
+          todayRecord && todayRecord.businessTripTime
+        ),
         lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
         source: 'api',
         debug: apiResult.debug
@@ -1625,6 +1718,13 @@ async function executeAttendanceStats(config) {
   return {
     todayFirstCard: todayInTargetRange
       ? (todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--')
+      : null,
+    todayFirstCardInfo: todayInTargetRange
+      ? buildFirstCardInfo(
+          todayRecord && todayRecord.firstCard,
+          todayRecord && todayRecord.publicOutTime,
+          todayRecord && todayRecord.businessTripTime
+        )
       : null,
     todayLastCard: todayInTargetRange
       ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
