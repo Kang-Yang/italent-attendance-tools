@@ -16,6 +16,7 @@ const earlyLeaveHoursInput = document.getElementById('earlyLeaveHours');
 const autoCurrentMonthCheckbox = document.getElementById('autoCurrentMonth');
 const includeTodayCheckbox = document.getElementById('includeToday');
 const copyBtn = document.getElementById('copyBtn');
+const copyFeedback = document.getElementById('copyFeedback');
 const versionText = document.getElementById('versionText');
 const changelogLink = document.getElementById('changelogLink');
 const changelogModal = document.getElementById('changelogModal');
@@ -32,6 +33,8 @@ const workDaysEl = document.getElementById('workDays');
 const expectedHoursEl = document.getElementById('expectedHours');
 const netSurplusEl = document.getElementById('netSurplus');
 const detailListEl = document.getElementById('detailList');
+const copyBtnContent = copyBtn.innerHTML;
+let copyFeedbackTimer = null;
 
 // 存储统计结果
 let lastResult = null;
@@ -456,9 +459,168 @@ function formatHoursToHM(hours) {
   }
 }
 
+function getDisplayTags(tags) {
+  const priority = ['公出', '出差', '加班', '补签'];
+  return (tags || [])
+    .map((tag, index) => ({ tag, index }))
+    .sort((a, b) => {
+      const aPriority = priority.indexOf(a.tag);
+      const bPriority = priority.indexOf(b.tag);
+      if (aPriority !== bPriority) return (aPriority < 0 ? priority.length : aPriority) - (bPriority < 0 ? priority.length : bPriority);
+      return a.index - b.index;
+    })
+    .map(item => item.tag);
+}
+
+function formatClockTime(value) {
+  const match = String(value || '').match(/(\d{1,2}:\d{2})/);
+  return match ? match[1].padStart(5, '0') : '';
+}
+
+function getRecordTimeRange(record) {
+  if (record.restDayLabel) return '';
+  const publicStart = record.publicOutTime ? record.publicOutTime.split('-')[0].trim() : '';
+  const tripStart = record.businessTripTime ? record.businessTripTime.split('-')[0].trim() : '';
+  const start = [formatClockTime(publicStart), formatClockTime(tripStart), formatClockTime(record.firstCard)]
+    .filter(Boolean)
+    .sort()[0];
+  const end = formatClockTime(record.lastCard);
+  return start && end ? `${start}-${end}` : '';
+}
+
+function formatDuration(hours) {
+  const minutes = Math.round((Number(hours) || 0) * 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}小时${m === 0 ? '' : `${m}分钟`}`;
+}
+
+function getTagClass(tag) {
+  const tagMap = {
+    '公出': 'tag-public-out',
+    '补签': 'tag-sign-fix',
+    '出差': 'tag-business-trip',
+    '加班': 'tag-overtime'
+  };
+  if (tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假') {
+    return 'tag-leave';
+  }
+  return tagMap[tag] || 'tag-holiday';
+}
+
+function renderTagList(tags) {
+  return `<span class="detail-tags">${tags
+    .map(tag => `<span class="tag ${getTagClass(tag)}" title="${tag}">${tag}</span>`)
+    .join('')}</span>`;
+}
+
+function renderDetailDate(r, tags, holidayTags) {
+  const dateText = `${r.date} ${r.weekday}`;
+  if (tags.length === 0 && !holidayTags) {
+    return `<span class="detail-date"><span class="detail-date-main">${dateText}</span></span>`;
+  }
+  const tagsHtml = renderTagList(tags).replace('</span>', `${holidayTags}</span>`);
+  return `<span class="detail-date detail-date-actions">
+    <span class="detail-date-main">${dateText}</span>
+    ${tagsHtml}
+  </span>`;
+}
+
+function renderDetailRecord(r) {
+  const hoursText = `${r.dailyTotal.toFixed(2)}h`;
+  const timeRange = getRecordTimeRange(r);
+  const breakdown = [
+    `打卡 ${formatDuration(r.workHours)}`,
+    r.publicOutTime ? `公出 ${r.publicOutTime}` : '',
+    r.businessTripTime ? `出差 ${r.businessTripTime}` : '',
+    r.overtimeTime ? `加班 ${r.overtimeTime}` : ''
+  ].filter(Boolean).join(' / ');
+  const title = [timeRange, breakdown].filter(Boolean).join(' / ');
+  let hoursInfo = hoursText;
+  if (timeRange) {
+    hoursInfo = `<span title="${title}">${hoursText} · ${timeRange}</span>`;
+  } else if (breakdown) {
+    hoursInfo = `<span title="${breakdown}">${hoursText}</span>`;
+  }
+
+  // 节假日前标签
+  const actionTags = getDisplayTags(r.tags);
+  let holidayTags = '';
+  if (r.holidayEve) {
+    holidayTags += `<span class="tag tag-holiday">${r.holidayEve}</span>`;
+  }
+  if (r.restDayLabel) {
+    holidayTags += `<span class="tag tag-holiday">${r.restDayLabel}</span>`;
+  }
+
+  let surplusInfo = '';
+  if (r.surplus > 0) {
+    surplusInfo = `<span class="tag tag-positive">+${formatHoursToHM(r.surplus)}</span>`;
+  } else if (r.deficit > 0) {
+    surplusInfo = `<span class="tag tag-negative">-${formatHoursToHM(r.deficit)}</span>`;
+  }
+
+  const difference = surplusInfo
+    ? `<span class="detail-difference">${surplusInfo}</span>`
+    : '';
+
+  return `
+    <span class="detail-date-column">
+      ${renderDetailDate(r, actionTags, holidayTags)}
+    </span>
+    <span class="detail-hours">
+      <span class="detail-hours-main">${hoursInfo}</span>
+      ${difference}
+    </span>
+  `;
+}
+
+function renderDailyDetails(records) {
+  detailListEl.innerHTML = '';
+  const visibleRecords = records || [];
+
+  if (visibleRecords.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'detail-empty show';
+    empty.textContent = '暂无出勤记录';
+    detailListEl.appendChild(empty);
+    return;
+  }
+
+  visibleRecords.forEach(r => {
+    const item = document.createElement('div');
+    item.className = 'detail-item';
+    if (r.restDayLabel || r.holidayEve) item.className += ' detail-item-rest';
+    item.innerHTML = renderDetailRecord(r);
+    detailListEl.appendChild(item);
+  });
+}
+
+function hideCopyFeedback() {
+  if (copyFeedbackTimer) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+  }
+  if (!copyFeedback) return;
+  copyFeedback.classList.remove('show', 'error');
+  copyFeedback.textContent = '';
+}
+
+function showCopyFeedback(message, isError = false) {
+  if (!copyFeedback) return;
+  hideCopyFeedback();
+  copyFeedback.textContent = message;
+  copyFeedback.className = `copy-feedback show${isError ? ' error' : ''}`;
+  copyFeedbackTimer = setTimeout(() => {
+    if (!copyBtn.disabled) copyBtn.innerHTML = copyBtnContent;
+    hideCopyFeedback();
+  }, 2500);
+}
+
 // 显示结果
 function displayResult(result) {
   const { summary, records } = result;
+  hideCopyFeedback();
 
   // 更新统计数字
   totalHoursEl.textContent = `${summary.grandTotalHours}h`;
@@ -479,66 +641,7 @@ function displayResult(result) {
   const surplusCard = document.getElementById('surplusCard');
   surplusCard.className = `stat-card ${netSurplus >= 0 ? 'positive' : 'negative'}`;
 
-  // 标签类型映射
-  function getTagClass(tag) {
-    const tagMap = {
-      '公出': 'tag-public-out',
-      '补签': 'tag-sign-fix',
-      '出差': 'tag-business-trip',
-      '加班': 'tag-overtime'
-    };
-    if (tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假') {
-      return 'tag-leave';
-    }
-    return tagMap[tag] || 'tag-holiday';
-  }
-
-  // 更新明细列表
-  detailListEl.innerHTML = '';
-
-  if (!records || records.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'detail-empty';
-    empty.textContent = '暂无出勤记录';
-    detailListEl.appendChild(empty);
-  }
-
-  (records || []).forEach(r => {
-    const item = document.createElement('div');
-    item.className = 'detail-item';
-
-    let hoursInfo = `${r.dailyTotal.toFixed(2)}h`;
-
-    // 节假日前标签
-    let tagsHtml = '';
-    if (r.holidayEve) {
-      tagsHtml += `<span class="tag tag-holiday">${r.holidayEve}</span>`;
-    }
-    if (r.restDayLabel) {
-      tagsHtml += `<span class="tag tag-holiday">${r.restDayLabel}</span>`;
-    }
-
-    // 出勤类型标签
-    if (r.tags && r.tags.length > 0) {
-      r.tags.forEach(tag => {
-        tagsHtml += `<span class="tag ${getTagClass(tag)}">${tag}</span>`;
-      });
-    }
-
-    let surplusInfo = '';
-    if (r.surplus > 0) {
-      surplusInfo = `<span class="tag tag-positive">+${r.surplus.toFixed(2)}</span>`;
-    } else if (r.deficit > 0) {
-      surplusInfo = `<span class="tag tag-negative">-${r.deficit.toFixed(2)}</span>`;
-    }
-
-    item.innerHTML = `
-      <span class="detail-date">${r.date} ${r.weekday}${tagsHtml}</span>
-      <span class="detail-hours">${hoursInfo}${surplusInfo}</span>
-    `;
-
-    detailListEl.appendChild(item);
-  });
+  renderDailyDetails(records);
 
   // 显示结果卡片
   resultCard.classList.add('show');
@@ -561,10 +664,8 @@ function formatReportTitle(dateRange) {
     : `${startMonth}-${endMonth}出勤统计报告`;
 }
 
-copyBtn.addEventListener('click', () => {
-  if (!lastResult) return;
-
-  const { summary, records, config } = lastResult;
+function createAttendanceReport(result) {
+  const { summary, records, config } = result;
   const reportTitle = formatReportTitle(summary.dateRange);
 
   let report = `${reportTitle}
@@ -598,22 +699,41 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
       });
     }
     const tagText = lineTags.map(tag => `[${tag}]`).join('');
-    let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h`;
-    if (r.surplus > 0) line += ` +${r.surplus.toFixed(2)}`;
-    else if (r.deficit > 0) line += ` -${r.deficit.toFixed(2)}`;
+    const timeRange = getRecordTimeRange(r);
+    let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h (${timeRange})`;
+    if (r.surplus > 0) line += ` +${formatHoursToHM(r.surplus)}`;
+    else if (r.deficit > 0) line += ` -${formatHoursToHM(r.deficit)}`;
     report += line + '\n';
   });
 
-  navigator.clipboard.writeText(report).then(() => {
-    copyBtn.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  return report;
+}
+
+async function copyAttendanceReport(result) {
+  if (!result) return false;
+
+  const report = createAttendanceReport(result);
+  copyBtn.disabled = true;
+  hideCopyFeedback();
+  try {
+    await navigator.clipboard.writeText(report);
+    showCopyFeedback('出勤统计报告已复制');
+    copyBtn.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
     </svg>已复制`;
-    setTimeout(() => {
-      copyBtn.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-        <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
-      </svg>复制报告`;
-    }, 2000);
-  });
+    return true;
+  } catch (error) {
+    console.error('复制报告失败:', error);
+    showCopyFeedback('复制失败，请重试', true);
+    copyBtn.innerHTML = copyBtnContent;
+    return false;
+  } finally {
+    copyBtn.disabled = false;
+  }
+}
+
+copyBtn.addEventListener('click', () => {
+  copyAttendanceReport(lastResult);
 });
 
 // ========== 注入到页面执行的统计函数 ==========
@@ -685,6 +805,10 @@ async function executeAttendanceStats(config) {
   function getDailyStandardHours(dateStr) {
     if (getRestDayLabel(dateStr)) return 0;
     return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
+  }
+  function parseTimeMinutes(value) {
+    const parsed = parseClockTime(value);
+    return parsed ? parsed.minutes : null;
   }
   function getTodayDateString() {
     const today = new Date();
@@ -780,6 +904,48 @@ async function executeAttendanceStats(config) {
     }).filter(Boolean);
   }
 
+  // 上班时间按当天最早的首卡、公出或出差开始时间计算，首末卡之间的午休也计入工作时长
+  function getWorkStartMinutes(record) {
+    const candidates = [
+      parseTimeMinutes(record.firstCard),
+      ...parseApprovedRanges(record.publicOutTime).map(range => parseTimeMinutes(range.start)),
+      ...parseApprovedRanges(record.businessTripTime).map(range => parseTimeMinutes(range.start))
+    ].filter(minutes => minutes !== null);
+    return candidates.length > 0 ? Math.min(...candidates) : null;
+  }
+
+  // 首卡前如有已通过公出/出差，以更早的开始时间作为上班时间；末卡为下班时间
+  function calculateAttendanceMinutes(record) {
+    const firstCard = parseClockTime(record.firstCard);
+    const lastCard = parseClockTime(record.lastCard);
+    if (!firstCard || !lastCard || lastCard.minutes <= firstCard.minutes) return 0;
+
+    const workStart = getWorkStartMinutes(record);
+    const workEnd = lastCard.minutes;
+    const approvedRanges = [
+      ...parseApprovedRanges(record.publicOutTime),
+      ...parseApprovedRanges(record.businessTripTime)
+    ].map(range => ({
+      start: parseTimeMinutes(range.start),
+      end: parseTimeMinutes(range.end)
+    })).filter(range =>
+      range.start !== null &&
+      range.end !== null &&
+      range.start < range.end &&
+      range.start <= workEnd + 1
+    );
+    const timelineRanges = [{ start: workStart, end: workEnd }];
+    approvedRanges.forEach(range => {
+      const lastRange = timelineRanges[timelineRanges.length - 1];
+      if (range.start <= lastRange.end) {
+        lastRange.end = Math.max(lastRange.end, range.end);
+      } else {
+        timelineRanges.push({ ...range });
+      }
+    });
+    return timelineRanges.reduce((sum, range) => sum + range.end - range.start, 0);
+  }
+
   // 计算今日有效首卡：原始首卡与已通过公出/出差开始时间取最早的一个
   function buildFirstCardInfo(firstCard, publicOutTime, businessTripTime) {
     const raw = parseClockTime(firstCard);
@@ -861,6 +1027,7 @@ async function executeAttendanceStats(config) {
     const publicOut = calculateApprovedDuration(remark, '公出');
     const businessTrip = calculateApprovedDuration(remark, '出差');
     const leave = calculateApprovedLeave(remark);
+    const overtime = calculateApprovedDuration(remark, '加班');
 
     if (publicOut.hours > 0) tags.push('公出');
     if (businessTrip.hours > 0) tags.push('出差');
@@ -868,7 +1035,7 @@ async function executeAttendanceStats(config) {
     if (businessTrip.hours === 0 && /出差.*\[已通过\]/.test(remark)) tags.push('出差');
 
     leave.types.forEach(type => tags.push(type));
-    if (/加班.*\[已通过\]/.test(remark)) tags.push('加班');
+    if (overtime.hours > 0 || /加班.*\[已通过\]/.test(remark)) tags.push('加班');
 
     return {
       tags: Array.from(new Set(tags)),
@@ -877,7 +1044,9 @@ async function executeAttendanceStats(config) {
       businessTripHours: businessTrip.hours,
       businessTripTime: businessTrip.time,
       leaveHours: leave.hours,
-      leaveTime: leave.time
+      leaveTime: leave.time,
+      overtimeHours: overtime.hours,
+      overtimeTime: overtime.time
     };
   }
 
@@ -1031,6 +1200,8 @@ async function executeAttendanceStats(config) {
       businessTripTime: parsedRemark.businessTripTime,
       leaveHours: parsedRemark.leaveHours,
       leaveTime: parsedRemark.leaveTime,
+      overtimeHours: parsedRemark.overtimeHours,
+      overtimeTime: parsedRemark.overtimeTime,
       firstCard: getCellValue(row, 'ActualForFirstCard') || '--',
       lastCard: getCellValue(row, 'ActualForLastCard') || '--',
       tags: parsedRemark.tags
@@ -1424,6 +1595,8 @@ async function executeAttendanceStats(config) {
         businessTripTime: parsedRemark.businessTripTime,
         leaveHours: parsedRemark.leaveHours,
         leaveTime: parsedRemark.leaveTime,
+        overtimeHours: parsedRemark.overtimeHours,
+        overtimeTime: parsedRemark.overtimeTime,
         firstCard,
         lastCard,
         tags: parsedRemark.tags
@@ -1694,14 +1867,16 @@ async function executeAttendanceStats(config) {
     const restDayLabel = getRestDayLabel(r.date);
     const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
     const dailyStandard = roundHours(getDailyStandardHours(r.date));
-    const nonLeaveTotal = roundHours(r.workHours + r.publicOutHours + (r.businessTripHours || 0));
+    const cardHours = calculateAttendanceMinutes(r) / 60;
+    const workHours = cardHours > 0 ? cardHours : r.workHours;
+    const nonLeaveTotal = roundHours(workHours);
     const hasLeave = (r.tags || []).some(tag => tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假');
     const leaveHours = roundHours(r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0));
     const dailyTotal = roundHours(nonLeaveTotal + leaveHours);
+    const diff = roundHours(dailyTotal - dailyStandard);
+    const surplus = diff >= 0 ? diff : 0;
+    const deficit = diff < 0 ? Math.abs(diff) : 0;
     if (dailyTotal > 0) {
-      const diff = roundHours(dailyTotal - dailyStandard);
-      const surplus = diff >= 0 ? diff : 0;
-      const deficit = diff < 0 ? Math.abs(diff) : 0;
       totalSurplus += surplus; totalDeficit += deficit; totalExpectedHours += dailyStandard; totalLeaveHours += leaveHours;
       if (holidayEve) holidayEveDays.push({ date: r.date, name: holidayEve });
       dailyDetails.push({ ...r, leaveHours, dailyTotal, dailyStandard, holidayEve, restDayLabel, surplus, deficit });
@@ -1710,7 +1885,7 @@ async function executeAttendanceStats(config) {
 
   dailyDetails.sort((a, b) => b.date.localeCompare(a.date));
 
-  const grandTotal = totalWorkHours + totalPublicOutHours + totalBusinessTripHours + totalLeaveHours;
+  const grandTotal = dailyDetails.reduce((sum, record) => sum + record.dailyTotal, 0);
   const totalActiveDays = dailyDetails.length;
   const avgHours = totalActiveDays > 0 ? grandTotal / totalActiveDays : 0;
   const netSurplus = totalSurplus - totalDeficit;
@@ -1744,7 +1919,8 @@ async function executeAttendanceStats(config) {
     summary: {
       dateRange, totalRecords: uniqueRecords.length, workDays, publicOutDays, businessTripDays, totalActiveDays,
       leaveDays,
-      workHours: totalWorkHours.toFixed(2), publicOutHours: totalPublicOutHours.toFixed(2),
+      workHours: totalWorkHours.toFixed(2),
+      publicOutHours: totalPublicOutHours.toFixed(2),
       businessTripHours: totalBusinessTripHours.toFixed(2),
       leaveHours: totalLeaveHours.toFixed(2),
       parsedLeaveHours: parsedLeaveHours.toFixed(2),

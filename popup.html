@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=400, initial-scale=1.0">
+  <meta name="viewport" content="width=420, initial-scale=1.0">
   <title>出勤统计</title>
   <style>
     :root {
@@ -33,7 +33,7 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
-      width: 400px;
+      width: 420px;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
       background: var(--bg-primary);
       color: var(--text-primary);
@@ -216,7 +216,8 @@
       transition: all 0.2s ease;
     }
 
-    .setting-input:focus {
+    .setting-input:focus,
+    .setting-input:focus-visible {
       outline: none;
       border-color: var(--primary-color);
       box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.15);
@@ -429,6 +430,11 @@
     .btn-secondary:hover {
       background: var(--border-color);
       color: var(--text-primary);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
     }
 
     /* ========== 状态提示 ========== */
@@ -645,9 +651,10 @@
     }
 
     .detail-item {
-      display: flex;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
       align-items: center;
+      gap: 8px;
       padding: 10px 14px;
       background: var(--bg-card);
       border-bottom: 1px solid var(--border-color);
@@ -662,12 +669,48 @@
       background: var(--bg-primary);
     }
 
+    .detail-item-rest {
+      background: rgba(102, 126, 234, 0.04);
+    }
+
+    .detail-item-rest:hover {
+      background: rgba(102, 126, 234, 0.08);
+    }
+
     .detail-date {
       font-size: 13px;
       color: var(--text-secondary);
       display: flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
+    }
+
+    .detail-date-column {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+
+    .detail-date-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 5px;
+      align-items: start;
+    }
+
+    .detail-date-main {
+      white-space: nowrap;
+    }
+
+    .detail-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      min-width: 0;
+      gap: 4px;
     }
 
     .detail-weekday {
@@ -680,8 +723,25 @@
       font-weight: 600;
       font-variant-numeric: tabular-nums;
       display: flex;
+      justify-content: flex-end;
       align-items: center;
       gap: 6px;
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+
+    .detail-hours-main {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+
+    .detail-difference {
+      display: flex;
+    }
+
+    .detail-date > .tag {
+      flex-shrink: 0;
+      margin-left: 2px;
     }
 
     /* ========== 标签样式 ========== */
@@ -926,15 +986,62 @@
 
     /* ========== 空状态 ========== */
     .detail-empty {
+      display: none;
       padding: 18px 14px;
       text-align: center;
       color: var(--text-muted);
       font-size: 12px;
     }
 
+    .detail-empty.show {
+      display: block;
+    }
+
+    .copy-feedback {
+      display: none;
+      position: fixed;
+      top: 77px;
+      left: 50%;
+      z-index: 20;
+      max-width: 300px;
+      padding: 5px 10px;
+      border: 1px solid #a7f3d0;
+      border-radius: 999px;
+      background: #ecfdf5;
+      color: #047857;
+      box-shadow: var(--shadow-md);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.5;
+      text-align: center;
+      transform: translateX(-50%);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .copy-feedback.show {
+      display: block;
+      animation: feedbackIn 0.15s ease-out;
+    }
+
+    .copy-feedback.error {
+      border-color: #fecaca;
+      background: var(--danger-bg);
+      color: var(--danger-color);
+    }
+
+    @keyframes feedbackIn {
+      from { opacity: 0; transform: translate(-50%, -3px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+
     /* ========== 减少动态效果 ========== */
     @media (prefers-reduced-motion: reduce) {
       .result {
+        animation: none;
+      }
+
+      .copy-feedback.show {
         animation: none;
       }
 
@@ -1062,6 +1169,26 @@
       .tag-overtime {
         background: #831843;
         color: #fbcfe8;
+      }
+
+      .copy-feedback {
+        border-color: #065f46;
+        background: rgba(5, 150, 105, 0.18);
+        color: #6ee7b7;
+      }
+
+      .copy-feedback.error {
+        border-color: #991b1b;
+        background: rgba(153, 27, 27, 0.28);
+        color: #fca5a5;
+      }
+
+      .detail-item-rest {
+        background: rgba(129, 140, 248, 0.06);
+      }
+
+      .detail-item-rest:hover {
+        background: rgba(129, 140, 248, 0.12);
       }
     }
   </style>
@@ -1219,6 +1346,8 @@
       <div class="detail-list" id="detailList"></div>
     </div>
   </div>
+
+  <div class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></div>
 
   <div class="footer">
     Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button>

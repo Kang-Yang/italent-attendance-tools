@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "iTalent 出勤统计",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "统计 iTalent 系统出勤时长，支持打卡、公出、富余时间计算",
   "author": "Coast",
   "icons": {
