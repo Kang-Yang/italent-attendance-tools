@@ -464,6 +464,10 @@ function getDisplayTags(tags) {
   return (tags || [])
     .map((tag, index) => ({ tag, index }))
     .sort((a, b) => {
+      if (a.tag === '补签' && b.tag !== '补签') return 1;
+      if (b.tag === '补签' && a.tag !== '补签') return -1;
+      if (a.tag === '出差' && b.tag === '加班') return -1;
+      if (b.tag === '出差' && a.tag === '加班') return 1;
       const aPriority = priority.indexOf(a.tag);
       const bPriority = priority.indexOf(b.tag);
       if (aPriority !== bPriority) return (aPriority < 0 ? priority.length : aPriority) - (bPriority < 0 ? priority.length : bPriority);
@@ -508,21 +512,47 @@ function getTagClass(tag) {
   return tagMap[tag] || 'tag-holiday';
 }
 
-function renderTagList(tags) {
-  return `<span class="detail-tags">${tags
-    .map(tag => `<span class="tag ${getTagClass(tag)}" title="${tag}">${tag}</span>`)
-    .join('')}</span>`;
+function getRecordTimes(record) {
+  return Array.isArray(record.times) ? record.times : [];
+}
+
+function getRecordTimeDetails(record, tags) {
+  const segments = getRecordTimes(record);
+  return tags
+    .filter(tag => tag !== '补签')
+    .map(tag => ({
+      tag,
+      text: segments
+        .filter(item => item.label === tag)
+        .map(item => item.text)
+        .join('、')
+    }))
+    .filter(item => item.text);
+}
+
+function formatReportTag(record, tag) {
+  if (tag === '补签') return tag;
+  return [tag, ...getRecordTimes(record)
+    .filter(item => item.label === tag)
+    .map(item => item.text)].join(' ');
 }
 
 function renderDetailDate(r, tags, holidayTags) {
   const dateText = `${r.date} ${r.weekday}`;
+  const timeDetails = getRecordTimeDetails(r, tags);
   if (tags.length === 0 && !holidayTags) {
     return `<span class="detail-date"><span class="detail-date-main">${dateText}</span></span>`;
   }
-  const tagsHtml = renderTagList(tags).replace('</span>', `${holidayTags}</span>`);
+  const tagRows = tags.map(tag => {
+    const time = timeDetails.find(item => item.tag === tag);
+    return `<span class="detail-tag-row">
+      <span class="tag ${getTagClass(tag)}" title="${tag}">${tag}</span>
+      ${time ? `<span class="detail-record-time">${time.text}</span>` : ''}
+    </span>`;
+  }).join('');
   return `<span class="detail-date detail-date-actions">
     <span class="detail-date-main">${dateText}</span>
-    ${tagsHtml}
+    <span class="detail-tags">${tagRows}${holidayTags}</span>
   </span>`;
 }
 
@@ -693,11 +723,7 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
     const lineTags = [];
     if (r.holidayEve) lineTags.push(r.holidayEve);
     if (r.restDayLabel) lineTags.push(r.restDayLabel);
-    if (r.tags && r.tags.length > 0) {
-      r.tags.forEach(tag => {
-        lineTags.push(tag);
-      });
-    }
+    (r.tags || []).forEach(tag => lineTags.push(formatReportTag(r, tag)));
     const tagText = lineTags.map(tag => `[${tag}]`).join('');
     const timeRange = getRecordTimeRange(r);
     let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h (${timeRange})`;
@@ -986,9 +1012,10 @@ async function executeAttendanceStats(config) {
 
   function calculateApprovedLeave(remark) {
     let hours = 0;
-    const times = [];
     const types = new Set();
-    const pattern = /(?:^|\])([^\[]*)\[已通过\]/g;
+    const times = new Map();
+    const segments = [];
+    const pattern = /(?:^|[,，;；\]])([^\[]*)\[已通过\]/g;
     let match;
 
     while ((match = pattern.exec(remark)) !== null) {
@@ -997,21 +1024,28 @@ async function executeAttendanceStats(config) {
       if (!type) continue;
 
       types.add(type);
-      const timeMatch = segment.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
-      if (!timeMatch) continue;
-
-      const [sh, sm] = timeMatch[1].split(':').map(Number);
-      const [eh, em] = timeMatch[2].split(':').map(Number);
-      const duration = (eh * 60 + em - sh * 60 - sm) / 60;
-      if (duration <= 0) continue;
-      hours += duration;
-      times.push(`${timeMatch[1]}-${timeMatch[2]}`);
+      const timeMatches = Array.from(segment.matchAll(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/g));
+      timeMatches.forEach(timeMatch => {
+        const [sh, sm] = timeMatch[1].split(':').map(Number);
+        const [eh, em] = timeMatch[2].split(':').map(Number);
+        const duration = (eh * 60 + em - sh * 60 - sm) / 60;
+        if (duration <= 0) return;
+        hours += duration;
+        if (!times.has(type)) times.set(type, []);
+        times.get(type).push(`${timeMatch[1]}-${timeMatch[2]}`);
+      });
+      segments.push({
+        type,
+        times: timeMatches.map(timeMatch => `${timeMatch[1]}-${timeMatch[2]}`)
+      });
     }
 
     return {
       hours,
-      time: times.join(', ') || null,
-      types: Array.from(types)
+      time: Array.from(times.values()).flat().join(', ') || null,
+      times: Array.from(times, ([type, typeTimes]) => ({ type, times: typeTimes })),
+      types: Array.from(types),
+      segments
     };
   }
 
@@ -1028,17 +1062,35 @@ async function executeAttendanceStats(config) {
     const businessTrip = calculateApprovedDuration(remark, '出差');
     const leave = calculateApprovedLeave(remark);
     const overtime = calculateApprovedDuration(remark, '加班');
+    const segments = [];
+    const remarks = [];
 
-    if (publicOut.hours > 0) tags.push('公出');
-    if (businessTrip.hours > 0) tags.push('出差');
-    if (hasSignFix || /补签.*\[已通过\]/.test(remark)) tags.push('补签');
-    if (businessTrip.hours === 0 && /出差.*\[已通过\]/.test(remark)) tags.push('出差');
+    const addRemark = (type, timeText, segmentText) => {
+      const times = parseApprovedRanges(timeText).map(range => `${range.start}-${range.end}`);
+      remarks.push({
+        type,
+        times,
+        text: segmentText ? String(segmentText).trim() : ''
+      });
+      if (times.length === 0 || tags.includes(type)) return;
+      tags.push(type);
+      times.forEach(time => segments.push({ label: type, text: time }));
+    };
 
-    leave.types.forEach(type => tags.push(type));
-    if (overtime.hours > 0 || /加班.*\[已通过\]/.test(remark)) tags.push('加班');
+    [['公出', publicOut], ['出差', businessTrip], ['加班', overtime]].forEach(([type, approval]) => {
+      if (approval.hours > 0) addRemark(type, approval.time);
+    });
+
+    leave.segments.forEach(segment => addRemark(segment.type, segment.times.join(', '), segment.type));
+    if (hasSignFix || /补签.*\[已通过\]/.test(remark)) {
+      tags.push('补签');
+      remarks.push({ type: '补签', times: [] });
+    }
 
     return {
       tags: Array.from(new Set(tags)),
+      times: segments,
+      remarks,
       publicOutHours: publicOut.hours,
       publicOutTime: publicOut.time,
       businessTripHours: businessTrip.hours,
@@ -1198,6 +1250,8 @@ async function executeAttendanceStats(config) {
       publicOutTime: parsedRemark.publicOutTime,
       businessTripHours: parsedRemark.businessTripHours,
       businessTripTime: parsedRemark.businessTripTime,
+      times: parsedRemark.times,
+      remarks: parsedRemark.remarks,
       leaveHours: parsedRemark.leaveHours,
       leaveTime: parsedRemark.leaveTime,
       overtimeHours: parsedRemark.overtimeHours,
@@ -1593,6 +1647,8 @@ async function executeAttendanceStats(config) {
         publicOutTime: parsedRemark.publicOutTime,
         businessTripHours: parsedRemark.businessTripHours,
         businessTripTime: parsedRemark.businessTripTime,
+        times: parsedRemark.times,
+        remarks: parsedRemark.remarks,
         leaveHours: parsedRemark.leaveHours,
         leaveTime: parsedRemark.leaveTime,
         overtimeHours: parsedRemark.overtimeHours,
@@ -1624,7 +1680,7 @@ async function executeAttendanceStats(config) {
       const dateMatch = line.match(/^(\d{4}-\d{2}-\d{2})\s+(星期[一二三四五六日])$/);
 
       if (dateMatch) {
-        let record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, publicOutHours: 0, publicOutTime: null, businessTripHours: 0, businessTripTime: null, leaveHours: 0, leaveTime: null, firstCard: '--', lastCard: '--', tags: [] };
+        let record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, publicOutHours: 0, publicOutTime: null, businessTripHours: 0, businessTripTime: null, times: [], remarks: [], leaveHours: 0, leaveTime: null, firstCard: '--', lastCard: '--', tags: [] };
 
         let dataLines = [];
         for (let j = i + 1; j < Math.min(i + 12, lines.length); j++) {
@@ -1645,8 +1701,12 @@ async function executeAttendanceStats(config) {
         record.publicOutTime = parsedRemark.publicOutTime;
         record.businessTripHours = parsedRemark.businessTripHours;
         record.businessTripTime = parsedRemark.businessTripTime;
+        record.times = parsedRemark.times;
+        record.remarks = parsedRemark.remarks;
         record.leaveHours = parsedRemark.leaveHours;
         record.leaveTime = parsedRemark.leaveTime;
+        record.overtimeHours = parsedRemark.overtimeHours;
+        record.overtimeTime = parsedRemark.overtimeTime;
         record.tags = parsedRemark.tags;
 
         records.push(record);
@@ -1869,7 +1929,10 @@ async function executeAttendanceStats(config) {
     const dailyStandard = roundHours(getDailyStandardHours(r.date));
     const cardHours = calculateAttendanceMinutes(r) / 60;
     const workHours = cardHours > 0 ? cardHours : r.workHours;
-    const nonLeaveTotal = roundHours(workHours);
+    // 公出/出差替换打卡区间时不能重复计入；没有打卡时它们仍是有效出勤。
+    const nonLeaveTotal = roundHours(cardHours > 0
+      ? cardHours
+      : r.workHours + (r.publicOutHours || 0) + (r.businessTripHours || 0));
     const hasLeave = (r.tags || []).some(tag => tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假');
     const leaveHours = roundHours(r.leaveHours > 0 ? r.leaveHours : (hasLeave ? Math.max(dailyStandard - nonLeaveTotal, 0) : 0));
     const dailyTotal = roundHours(nonLeaveTotal + leaveHours);

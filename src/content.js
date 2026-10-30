@@ -99,9 +99,10 @@
 
   function calculateApprovedLeave(remark) {
     let hours = 0;
-    const times = [];
     const types = new Set();
-    const pattern = /(?:^|\])([^\[]*)\[已通过\]/g;
+    const times = new Map();
+    const segments = [];
+    const pattern = /(?:^|[,，;；\]])([^\[]*)\[已通过\]/g;
     let match;
 
     while ((match = pattern.exec(remark)) !== null) {
@@ -110,21 +111,27 @@
       if (!type) continue;
 
       types.add(type);
-      const timeMatch = segment.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
-      if (!timeMatch) continue;
-
-      const [sh, sm] = timeMatch[1].split(':').map(Number);
-      const [eh, em] = timeMatch[2].split(':').map(Number);
-      const duration = (eh * 60 + em - sh * 60 - sm) / 60;
-      if (duration <= 0) continue;
-      hours += duration;
-      times.push(`${timeMatch[1]}-${timeMatch[2]}`);
+      const timeMatches = Array.from(segment.matchAll(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/g));
+      timeMatches.forEach(timeMatch => {
+        const [sh, sm] = timeMatch[1].split(':').map(Number);
+        const [eh, em] = timeMatch[2].split(':').map(Number);
+        const duration = (eh * 60 + em - sh * 60 - sm) / 60;
+        if (duration <= 0) return;
+        hours += duration;
+        if (!times.has(type)) times.set(type, []);
+        times.get(type).push(`${timeMatch[1]}-${timeMatch[2]}`);
+      });
+      segments.push({
+        type,
+        times: timeMatches.map(timeMatch => `${timeMatch[1]}-${timeMatch[2]}`)
+      });
     }
 
     return {
       hours,
-      time: times.join(', ') || null,
-      types: Array.from(types)
+      time: Array.from(times.values()).flat().join(', ') || null,
+      types: Array.from(types),
+      segments
     };
   }
 
@@ -158,6 +165,10 @@
           businessTripTime: null,
           leaveHours: 0,
           leaveTime: null,
+          overtimeHours: 0,
+          overtimeTime: null,
+          times: [],
+          remarks: [],
           firstCard: '--',
           lastCard: '--',
           tags: []
@@ -223,7 +234,37 @@
         const leave = calculateApprovedLeave(fullText);
         record.leaveHours = leave.hours;
         record.leaveTime = leave.time;
-        record.tags = leave.types;
+        const overtimeMatch = fullText.match(/加班\s*(\d{1,2}:\d{2})-(\d{1,2}:\d{2})\s*\[已通过\]/g) || [];
+        let overtimeHours = 0;
+        const overtimeTimes = overtimeMatch.map(item => {
+          const timeMatch = item.match(/(\d{1,2}:\d{2})-(\d{1,2}:\d{2})/);
+          const [sh, sm] = timeMatch[1].split(':').map(Number);
+          const [eh, em] = timeMatch[2].split(':').map(Number);
+          overtimeHours += (eh * 60 + em - sh * 60 - sm) / 60;
+          return `${timeMatch[1]}-${timeMatch[2]}`;
+        });
+        record.overtimeHours = overtimeHours;
+        record.overtimeTime = overtimeTimes.join(', ') || null;
+        record.tags = Array.from(new Set([
+          ...(record.publicOutTime ? ['公出'] : []),
+          ...(record.businessTripTime ? ['出差'] : []),
+          ...(overtimeTimes.length > 0 ? ['加班'] : []),
+          ...(leave.types || [])
+        ]));
+        record.times = [
+          ...(record.publicOutTime || '').split(',').map(text => text.trim()).filter(Boolean)
+            .map(text => ({ label: '公出', text })),
+          ...(record.businessTripTime || '').split(',').map(text => text.trim()).filter(Boolean)
+            .map(text => ({ label: '出差', text })),
+          ...leave.segments.flatMap(segment =>
+            segment.times.map(text => ({ label: segment.type, text }))
+          ),
+          ...overtimeTimes.map(text => ({ label: '加班', text }))
+        ];
+        record.remarks = record.tags.map(type => ({
+          type,
+          times: record.times.filter(item => item.label === type).map(item => item.text)
+        }));
 
         records.push(record);
       }

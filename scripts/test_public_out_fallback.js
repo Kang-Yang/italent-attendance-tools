@@ -1,0 +1,204 @@
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const repoRoot = path.resolve(__dirname, '..');
+const popupSource = fs.readFileSync(path.join(repoRoot, 'src', 'popup.js'), 'utf8');
+const coreStart = popupSource.indexOf('async function executeAttendanceStats(config) {');
+
+if (coreStart < 0) {
+  throw new Error('未找到考勤统计测试入口');
+}
+
+const pageStub = `
+  const page = {
+    document: {
+      body: { innerText: '', querySelectorAll: () => [] },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      cookie: 'key-10086=true'
+    },
+    location: { href: 'https://cloud.italent.cn/' },
+    performance: { getEntriesByType: () => [] }
+  };
+  const { document } = page;
+  const { location } = page;
+  const performance = page.performance;
+`;
+const executeCore = popupSource.slice(coreStart);
+const executeAttendanceStats = vm.runInNewContext(
+  `(async function(config) { ${pageStub} return await (${executeCore})(config); })`,
+  {
+    console,
+    URLSearchParams,
+    fetch: async () => createResponse(currentRows)
+  }
+);
+
+function createAttendanceReport(result) {
+  const timeHelperStart = popupSource.indexOf('function formatClockTime(value) {');
+  const timeHelperEnd = popupSource.indexOf('function formatDuration(hours) {');
+  const formattingHelperStart = popupSource.indexOf('function getRecordTimes(record) {');
+  const formattingHelperEnd = popupSource.indexOf('function renderDetailDate(r, tags, holidayTags) {');
+  const reportStart = popupSource.indexOf('function formatReportTitle(dateRange) {');
+  const reportEnd = popupSource.indexOf('async function copyAttendanceReport(result) {');
+  if (timeHelperStart < 0 || timeHelperEnd < timeHelperStart ||
+      formattingHelperStart < 0 || formattingHelperEnd < formattingHelperStart ||
+      reportStart < 0 || reportEnd < reportStart) {
+    throw new Error('未找到复制报告测试入口');
+  }
+  const timeHelpers = popupSource.slice(timeHelperStart, timeHelperEnd);
+  const formattingHelpers = popupSource.slice(formattingHelperStart, formattingHelperEnd);
+  const reportSource = popupSource.slice(reportStart, reportEnd);
+  return vm.runInNewContext(
+    `(function(result) {
+      ${timeHelpers}
+      ${formattingHelpers}
+      ${reportSource}
+      return createAttendanceReport(result);
+    })`,
+    { formatHoursToHM }
+  )(result);
+}
+
+function formatHoursToHM(hours) {
+  const absHours = Math.abs(hours);
+  const h = Math.floor(absHours);
+  const m = Math.round((absHours - h) * 60);
+  if (h > 0 && m > 0) return `${h}h${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
+}
+let currentRows = [];
+
+function cell(value) {
+  return { value, text: value };
+}
+
+function createDateRow(date, remark, firstCard = '', lastCard = '') {
+  return {
+    SwipingCardDate: cell(date),
+    WorkPeriod: cell('0'),
+    RetroactiveRemark: cell(remark),
+    ApprovalStatus: cell(''),
+    ActualForFirstCard: cell(firstCard),
+    ActualForLastCard: cell(lastCard)
+  };
+}
+
+function createResponse(rows) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      biz_data: rows,
+      cmp_data: { paging: { total: rows.length } }
+    })
+  };
+}
+
+async function runCase(name, rows, verify) {
+  currentRows = rows;
+  const result = await executeAttendanceStats({
+    autoCurrentMonth: true,
+    includeToday: false
+  });
+  if (!result || result.error) {
+    throw new Error(`统计失败: ${JSON.stringify(result)}`);
+  }
+  verify(result);
+  console.log(`PASS ${name}`);
+}
+
+async function main() {
+  await runCase(
+    '仅有公出时保留明细并计入时长',
+    [createDateRow('2026-10-28', '公出 09:00-18:00 [已通过]')],
+    result => {
+      const record = result.records.find(row => row.date === '2026-10-28');
+      if (!record || record.dailyTotal !== 9) {
+        throw new Error(`公出明细错误: ${JSON.stringify(record)}`);
+      }
+    }
+  );
+
+  await runCase(
+    '公出替换打卡区间时不重复计算',
+    [createDateRow(
+      '2026-10-28',
+      '公出 09:00-18:00 [已通过]',
+      '2026-10-28 08:55:00',
+      '2026-10-28 18:05:00'
+    )],
+    result => {
+      const record = result.records.find(row => row.date === '2026-10-28');
+      if (!record || record.dailyTotal !== 9.17) {
+        throw new Error(`打卡与公出重复累计: ${JSON.stringify(record)}`);
+      }
+    }
+  );
+
+  currentRows = [createDateRow(
+    '2026-10-28',
+    '公出 09:30-12:00 [已通过]，公出 13:00-18:00 [已通过]'
+  )];
+  const publicOutReport = createAttendanceReport(await executeAttendanceStats({
+    autoCurrentMonth: true,
+    includeToday: false
+  }));
+  const publicOutLine = publicOutReport
+    .split('\n')
+    .find(line => line.startsWith('2026-10-28'));
+  if (!publicOutLine || !publicOutLine.includes('[公出 09:30-12:00 13:00-18:00]')) {
+    throw new Error(`报告未显示公出时间: ${publicOutLine || '缺少每日明细'}`);
+  }
+  console.log('PASS 复制报告显示当天公出时间');
+
+  await runCase(
+    '多类型审批保留各类型时间',
+    [createDateRow(
+      '2026-10-27',
+      '公出 09:00-11:00 [已通过]，年假 13:00-15:00 [已通过]，病假 15:00-18:00 [已通过]，加班 19:00-20:30 [已通过]，补签 [已通过]',
+      '2026-10-27 08:55:00',
+      '2026-10-27 18:05:00'
+    )],
+    result => {
+      const record = result.records.find(row => row.date === '2026-10-27');
+      const expectedTimes = [
+        '公出:09:00-11:00',
+        '加班:19:00-20:30',
+        '年假:13:00-15:00',
+        '病假:15:00-18:00'
+      ];
+      const actualTimes = (record && record.times || []).map(item => `${item.label}:${item.text}`);
+      expectedTimes.forEach(expected => {
+        if (!actualTimes.includes(expected)) {
+          throw new Error(`缺少审批时间 ${expected}: ${JSON.stringify(record)}`);
+        }
+      });
+      if (!(record && record.tags.includes('补签')) ||
+          !(record.remarks || []).some(remark => remark.type === '补签')) {
+        throw new Error(`缺少补签类型: ${JSON.stringify(record)}`);
+      }
+      const reportLine = createAttendanceReport(result)
+        .split('\n')
+        .find(line => line.startsWith('2026-10-27'));
+      [
+        '[公出 09:00-11:00]',
+        '[年假 13:00-15:00]',
+        '[病假 15:00-18:00]',
+        '[加班 19:00-20:30]',
+        '[补签]'
+      ].forEach(expected => {
+        if (!reportLine || !reportLine.includes(expected)) {
+          throw new Error(`报告缺少 ${expected}: ${reportLine || '缺少每日明细'}`);
+        }
+      });
+    }
+  );
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
