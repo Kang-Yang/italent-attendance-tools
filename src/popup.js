@@ -82,7 +82,7 @@ async function loadHolidayDaysFromNetwork(years) {
       const days = await fetchHolidayYear(base, year);
       if (days) collected.push(...days);
     }
-    if (collected.length > 0) return collected;
+    if (collected.length > 0) return { days: collected, source: base };
   }
   return null;
 }
@@ -102,10 +102,15 @@ async function readCachedHolidayDays() {
 
 async function refreshHolidayDays() {
   try {
-    const days = await loadHolidayDaysFromNetwork(getHolidayTargetYears());
-    if (!days || days.length === 0) return;
+    const result = await loadHolidayDaysFromNetwork(getHolidayTargetYears());
+    if (!result || result.days.length === 0) {
+      console.log('[holiday] 未获取到节假日数据，改用内置表');
+      return;
+    }
+    const { days, source } = result;
     holidayDaysCache = days;
-    await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days } });
+    await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days, source } });
+    console.log(`[holiday] 节假日数据已更新：${days.length} 天，来源 ${source}`);
   } catch (e) {
     console.log('刷新节假日数据失败，改用内置表:', e);
   }
@@ -132,7 +137,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 优先使用本地缓存的节假日数据，缓存过期或缺失时后台刷新，不阻塞统计
   const holidayCache = await readCachedHolidayDays();
-  if (!holidayCache || Date.now() - holidayCache.fetchedAt >= HOLIDAY_CACHE_TTL) {
+  if (!holidayCache || !Number.isFinite(holidayCache.fetchedAt) || Date.now() - holidayCache.fetchedAt >= HOLIDAY_CACHE_TTL) {
     refreshHolidayDays();
   }
 
