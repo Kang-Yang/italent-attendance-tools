@@ -107,6 +107,7 @@ dist/italent-attendance-tools-v版本号.zip
 - 2026-06-18 端午节前
 - 2026-09-24 中秋节前
 - 2026-09-30 国庆节前
+- 2026-12-31 元旦前
 
 ## 🔧 支持的分页模式
 
@@ -150,8 +151,7 @@ italent-attendance-tools/
 ├── src/               # 扩展脚本
 │   ├── changelog.js   # 更新日志读取和渲染
 │   ├── changelog-page.js # 完整更新日志页面逻辑
-│   ├── popup.js       # 交互逻辑 + 统计核心
-│   └── content.js     # 内容脚本（备用）
+│   └── popup.js       # 交互逻辑 + 统计核心
 └── icons/             # 扩展图标
     ├── icon16.png
     ├── icon48.png

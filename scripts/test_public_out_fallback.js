@@ -71,6 +71,11 @@ function formatHoursToHM(hours) {
 }
 let currentRows = [];
 
+function currentMonthDate(day) {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function cell(value) {
   return { value, text: value };
 }
@@ -111,11 +116,14 @@ async function runCase(name, rows, verify) {
 }
 
 async function main() {
+  const testDate = currentMonthDate(28);
+  const mixedDate = currentMonthDate(27);
+
   await runCase(
     '仅有公出时保留明细并计入时长',
-    [createDateRow('2026-10-28', '公出 09:00-18:00 [已通过]')],
+    [createDateRow(testDate, '公出 09:00-18:00 [已通过]')],
     result => {
-      const record = result.records.find(row => row.date === '2026-10-28');
+      const record = result.records.find(row => row.date === testDate);
       if (!record || record.dailyTotal !== 9) {
         throw new Error(`公出明细错误: ${JSON.stringify(record)}`);
       }
@@ -125,13 +133,13 @@ async function main() {
   await runCase(
     '公出替换打卡区间时不重复计算',
     [createDateRow(
-      '2026-10-28',
+      testDate,
       '公出 09:00-18:00 [已通过]',
-      '2026-10-28 08:55:00',
-      '2026-10-28 18:05:00'
+      `${testDate} 08:55:00`,
+      `${testDate} 18:05:00`
     )],
     result => {
-      const record = result.records.find(row => row.date === '2026-10-28');
+      const record = result.records.find(row => row.date === testDate);
       if (!record || record.dailyTotal !== 9.17) {
         throw new Error(`打卡与公出重复累计: ${JSON.stringify(record)}`);
       }
@@ -139,7 +147,7 @@ async function main() {
   );
 
   currentRows = [createDateRow(
-    '2026-10-28',
+    testDate,
     '公出 09:30-12:00 [已通过]，公出 13:00-18:00 [已通过]'
   )];
   const publicOutReport = createAttendanceReport(await executeAttendanceStats({
@@ -148,7 +156,7 @@ async function main() {
   }));
   const publicOutLine = publicOutReport
     .split('\n')
-    .find(line => line.startsWith('2026-10-28'));
+    .find(line => line.startsWith(testDate));
   if (!publicOutLine || !publicOutLine.includes('[公出 09:30-12:00 13:00-18:00]')) {
     throw new Error(`报告未显示公出时间: ${publicOutLine || '缺少每日明细'}`);
   }
@@ -157,13 +165,13 @@ async function main() {
   await runCase(
     '多类型审批保留各类型时间',
     [createDateRow(
-      '2026-10-27',
+      mixedDate,
       '公出 09:00-11:00 [已通过]，年假 13:00-15:00 [已通过]，病假 15:00-18:00 [已通过]，加班 19:00-20:30 [已通过]，补签 [已通过]',
-      '2026-10-27 08:55:00',
-      '2026-10-27 18:05:00'
+      `${mixedDate} 08:55:00`,
+      `${mixedDate} 18:05:00`
     )],
     result => {
-      const record = result.records.find(row => row.date === '2026-10-27');
+      const record = result.records.find(row => row.date === mixedDate);
       const expectedTimes = [
         '公出:09:00-11:00',
         '加班:19:00-20:30',
@@ -182,7 +190,7 @@ async function main() {
       }
       const reportLine = createAttendanceReport(result)
         .split('\n')
-        .find(line => line.startsWith('2026-10-27'));
+        .find(line => line.startsWith(mixedDate));
       [
         '[公出 09:00-11:00]',
         '[年假 13:00-15:00]',
