@@ -50,6 +50,8 @@ const HOLIDAY_SOURCES = [
 const HOLIDAY_CACHE_KEY = 'holidayDaysCache';
 const HOLIDAY_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
 const HOLIDAY_FETCH_TIMEOUT = 4000;
+// 缓存缺失/过期时首屏最多等这么久；超时先用内置表出结果，抓取完成后再自动纠偏
+const HOLIDAY_FIRST_PAINT_WAIT = 1500;
 let holidayDaysCache = null;
 
 function getHolidayTargetYears() {
@@ -105,15 +107,36 @@ async function refreshHolidayDays() {
     const result = await loadHolidayDaysFromNetwork(getHolidayTargetYears());
     if (!result || result.days.length === 0) {
       console.log('[holiday] 未获取到节假日数据，改用内置表');
-      return;
+      return false;
     }
     const { days, source } = result;
     holidayDaysCache = days;
     await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days, source } });
     console.log(`[holiday] 节假日数据已更新：${days.length} 天，来源 ${source}`);
+    return true;
   } catch (e) {
     console.log('刷新节假日数据失败，改用内置表:', e);
+    return false;
   }
+}
+
+function isHolidayCacheFresh(cache) {
+  return Boolean(cache && Number.isFinite(cache.fetchedAt) && Date.now() - cache.fetchedAt < HOLIDAY_CACHE_TTL);
+}
+
+// 确保节假日数据可用：
+// - 缓存新鲜：立即返回，不阻塞首屏
+// - 缓存缺失/过期：限时等待抓取；超时则先返回，调用方用内置表出结果，抓取完成后据 pending 自动纠偏
+async function ensureHolidayDays() {
+  const cache = await readCachedHolidayDays();
+  if (isHolidayCacheFresh(cache)) return { pending: null };
+
+  const pending = refreshHolidayDays();
+  const winner = await Promise.race([
+    pending.then(() => 'done'),
+    new Promise(resolve => setTimeout(() => resolve('timeout'), HOLIDAY_FIRST_PAINT_WAIT))
+  ]);
+  return winner === 'done' ? { pending: null } : { pending };
 }
 
 // 初始化：加载保存的设置
@@ -135,13 +158,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.log('加载设置失败:', e);
   }
 
-  // 优先使用本地缓存的节假日数据，缓存过期或缺失时后台刷新，不阻塞统计
-  const holidayCache = await readCachedHolidayDays();
-  if (!holidayCache || !Number.isFinite(holidayCache.fetchedAt) || Date.now() - holidayCache.fetchedAt >= HOLIDAY_CACHE_TTL) {
-    refreshHolidayDays();
-  }
-
+  // 激活节假日数据：缓存新鲜立即使用；缺失/过期限时等待，超时先用内置表出结果，抓到数据后自动纠偏重算
+  const { pending: pendingHoliday } = await ensureHolidayDays();
   runStatistics({ auto: true });
+  if (pendingHoliday) {
+    pendingHoliday.then(ok => {
+      if (ok) runStatistics({ auto: true });
+    });
+  }
 });
 
 [standardHoursInput, earlyLeaveHoursInput].forEach(input => {
