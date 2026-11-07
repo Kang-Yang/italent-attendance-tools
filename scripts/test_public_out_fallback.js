@@ -204,6 +204,34 @@ async function main() {
       });
     }
   );
+
+  // 外部节假日数据覆盖内置表：休息日标准工时归零，节前一天提前下班
+  const holidayOffDate = currentMonthDate(15);
+  const holidayEveDate = currentMonthDate(14);
+  currentRows = [
+    createDateRow(holidayOffDate, '公出 09:00-15:00 [已通过]'),
+    createDateRow(holidayEveDate, '', `${holidayEveDate} 09:00:00`, `${holidayEveDate} 17:00:00`)
+  ];
+  const holidayResult = await executeAttendanceStats({
+    autoCurrentMonth: true,
+    includeToday: true,
+    holidayDays: [
+      { date: holidayOffDate, name: '测试节', isOffDay: true },
+      { date: holidayEveDate, name: '', isOffDay: false }
+    ]
+  });
+  if (!holidayResult || holidayResult.error) {
+    throw new Error(`节假日统计失败: ${JSON.stringify(holidayResult)}`);
+  }
+  const holidayOffRecord = holidayResult.records.find(row => row.date === holidayOffDate);
+  if (!holidayOffRecord || holidayOffRecord.restDayLabel !== '测试节' || holidayOffRecord.dailyStandard !== 0) {
+    throw new Error(`休息日规则未生效: ${JSON.stringify(holidayOffRecord)}`);
+  }
+  const holidayEveRecord = holidayResult.records.find(row => row.date === holidayEveDate);
+  if (!holidayEveRecord || holidayEveRecord.holidayEve !== '测试节前' || holidayEveRecord.dailyStandard !== 7) {
+    throw new Error(`节前提前下班规则未生效: ${JSON.stringify(holidayEveRecord)}`);
+  }
+  console.log('PASS 外部节假日数据覆盖内置表');
 }
 
 main().catch(error => {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "iTalent 出勤统计",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "统计 iTalent 系统出勤时长，支持打卡、公出、富余时间计算",
   "author": "Coast",
   "icons": {
@@ -24,6 +24,9 @@
     "storage"
   ],
   "host_permissions": [
-    "https://*.italent.cn/*"
+    "https://*.italent.cn/*",
+    "https://cdn.jsdelivr.net/*",
+    "https://fastly.jsdelivr.net/*",
+    "https://gcore.jsdelivr.net/*"
   ]
 }

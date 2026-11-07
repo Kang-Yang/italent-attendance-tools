@@ -41,6 +41,76 @@ let lastResult = null;
 const ITALENT_HOME_URL = 'https://www.italent.cn/';
 let lastITalentUrl = ITALENT_HOME_URL;
 
+// 节假日数据源：CDN 优先，镜像回退；全部失败则使用扩展内置表
+const HOLIDAY_SOURCES = [
+  'https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master',
+  'https://fastly.jsdelivr.net/gh/NateScarlet/holiday-cn@master',
+  'https://gcore.jsdelivr.net/gh/NateScarlet/holiday-cn@master'
+];
+const HOLIDAY_CACHE_KEY = 'holidayDaysCache';
+const HOLIDAY_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+const HOLIDAY_FETCH_TIMEOUT = 4000;
+let holidayDaysCache = null;
+
+function getHolidayTargetYears() {
+  const year = new Date().getFullYear();
+  return [year, year + 1];
+}
+
+async function fetchHolidayYear(base, year) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HOLIDAY_FETCH_TIMEOUT);
+  try {
+    const response = await fetch(`${base}/${year}.json`, { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const days = Array.isArray(data) ? data : data && Array.isArray(data.days) ? data.days : null;
+    if (!days) return null;
+    const valid = days.filter(day => day && /^\d{4}-\d{2}-\d{2}$/.test(String(day.date)));
+    return valid.length > 0 ? valid : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadHolidayDaysFromNetwork(years) {
+  for (const base of HOLIDAY_SOURCES) {
+    const collected = [];
+    for (const year of years) {
+      const days = await fetchHolidayYear(base, year);
+      if (days) collected.push(...days);
+    }
+    if (collected.length > 0) return collected;
+  }
+  return null;
+}
+
+async function readCachedHolidayDays() {
+  try {
+    const stored = (await chrome.storage.local.get(HOLIDAY_CACHE_KEY))[HOLIDAY_CACHE_KEY];
+    if (stored && Array.isArray(stored.days) && stored.days.length > 0) {
+      holidayDaysCache = stored.days;
+      return stored;
+    }
+  } catch (e) {
+    console.log('读取节假日缓存失败:', e);
+  }
+  return null;
+}
+
+async function refreshHolidayDays() {
+  try {
+    const days = await loadHolidayDaysFromNetwork(getHolidayTargetYears());
+    if (!days || days.length === 0) return;
+    holidayDaysCache = days;
+    await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days } });
+  } catch (e) {
+    console.log('刷新节假日数据失败，改用内置表:', e);
+  }
+}
+
 // 初始化：加载保存的设置
 document.addEventListener('DOMContentLoaded', async () => {
   try {
@@ -58,6 +128,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   } catch (e) {
     console.log('加载设置失败:', e);
+  }
+
+  // 优先使用本地缓存的节假日数据，缓存过期或缺失时后台刷新，不阻塞统计
+  const holidayCache = await readCachedHolidayDays();
+  if (!holidayCache || Date.now() - holidayCache.fetchedAt >= HOLIDAY_CACHE_TTL) {
+    refreshHolidayDays();
   }
 
   runStatistics({ auto: true });
@@ -356,6 +432,9 @@ async function runStatistics(options = {}) {
     autoCurrentMonth: autoCurrentMonthCheckbox.checked,
     includeToday: includeTodayCheckbox.checked
   };
+  if (holidayDaysCache && holidayDaysCache.length > 0) {
+    config.holidayDays = holidayDaysCache;
+  }
 
   // 更新按钮状态
   startBtn.disabled = true;
@@ -815,9 +894,72 @@ async function executeAttendanceStats(config) {
     '调休', '请假'
   ];
 
-  function isHolidayEve(dateStr) { return HOLIDAY_EVES[dateStr] || null; }
-  function getStatutoryHoliday(dateStr) { return STATUTORY_HOLIDAYS[dateStr] || null; }
-  function isAdjustedWorkday(dateStr) { return ADJUSTED_WORKDAYS.has(dateStr); }
+  // 由外部节假日数据构建查询表；无数据时回退内置表
+  function buildHolidayTables(days) {
+    const statutoryHolidays = {};
+    const adjustedWorkdays = new Set();
+
+    days.forEach(day => {
+      if (!day) return;
+      const date = toDashDate(String(day.date || ''));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      if (day.isOffDay === false) {
+        adjustedWorkdays.add(date);
+      } else {
+        statutoryHolidays[date] = String(day.name || '节假日');
+      }
+    });
+
+    const isWorkdayDate = date => {
+      if (statutoryHolidays[date]) return false;
+      if (adjustedWorkdays.has(date)) return true;
+      const weekday = new Date(`${date}T00:00:00`).getDay();
+      return weekday !== 0 && weekday !== 6;
+    };
+    const shiftDate = (dateStr, delta) => {
+      const d = new Date(`${dateStr}T00:00:00`);
+      d.setDate(d.getDate() + delta);
+      return formatDate(d);
+    };
+
+    // 假期开始日前最近的工作日视为“节前”，沿用提前下班规则
+    const holidayEves = {};
+    const offDates = Object.keys(statutoryHolidays).sort();
+    let prevDate = '';
+    offDates.forEach(date => {
+      const runStart = !prevDate || shiftDate(prevDate, 1) !== date;
+      if (runStart) {
+        let cursor = shiftDate(date, -1);
+        for (let step = 0; step < 14 && !isWorkdayDate(cursor); step++) {
+          cursor = shiftDate(cursor, -1);
+        }
+        if (isWorkdayDate(cursor)) {
+          holidayEves[cursor] = `${statutoryHolidays[date]}前`;
+        }
+      }
+      prevDate = date;
+    });
+
+    return { holidayEves, statutoryHolidays, adjustedWorkdays };
+  }
+
+  function resolveHolidayTables(days) {
+    if (!Array.isArray(days) || days.length === 0) {
+      return { holidayEves: HOLIDAY_EVES, statutoryHolidays: STATUTORY_HOLIDAYS, adjustedWorkdays: ADJUSTED_WORKDAYS };
+    }
+    const fetched = buildHolidayTables(days);
+    return {
+      holidayEves: { ...HOLIDAY_EVES, ...fetched.holidayEves },
+      statutoryHolidays: { ...STATUTORY_HOLIDAYS, ...fetched.statutoryHolidays },
+      adjustedWorkdays: new Set([...ADJUSTED_WORKDAYS, ...fetched.adjustedWorkdays])
+    };
+  }
+
+  const HOLIDAY_TABLES = resolveHolidayTables(config.holidayDays);
+
+  function isHolidayEve(dateStr) { return HOLIDAY_TABLES.holidayEves[dateStr] || null; }
+  function getStatutoryHoliday(dateStr) { return HOLIDAY_TABLES.statutoryHolidays[dateStr] || null; }
+  function isAdjustedWorkday(dateStr) { return HOLIDAY_TABLES.adjustedWorkdays.has(dateStr); }
   function getWeekdayIndex(dateStr) { return new Date(`${dateStr}T00:00:00`).getDay(); }
   function isWeekend(dateStr) {
     const day = getWeekdayIndex(dateStr);
