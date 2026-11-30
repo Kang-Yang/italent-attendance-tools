@@ -286,6 +286,23 @@ function showITalentRequiredStatus() {
   statusText.classList.remove('hidden');
 }
 
+function showITalentLoginStatus() {
+  statusText.textContent = '请先完成 iTalent 登录：';
+
+  const link = document.createElement('a');
+  link.href = 'https://www.italent.cn/';
+  link.textContent = '打开 iTalent 登录页';
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    chrome.tabs.create({ url: link.href });
+  });
+
+  statusText.appendChild(link);
+  statusText.appendChild(document.createTextNode('，登录后再点击“开始统计”'));
+  statusText.className = 'status error';
+  statusText.classList.remove('hidden');
+}
+
 // 隐藏状态
 function hideStatus() {
   statusText.classList.add('hidden');
@@ -352,6 +369,31 @@ async function findITalentTabForLookup() {
   return tabs.find(tab => isAllowedITalentUrl(tab.url)) || null;
 }
 
+function isITalentLoginPage(url) {
+  try {
+    const parsed = new URL(url);
+    if (!isAllowedITalentUrl(url)) return false;
+    return /^\/login/i.test(parsed.pathname) || /[?&]ReturnUrl=/i.test(parsed.search);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function isITalentLoggedOut(tab) {
+  if (!tab || !tab.url) return false;
+  if (isITalentLoginPage(tab.url)) return true;
+
+  try {
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => /(?:^|;\s*)key-\d+=true/i.test(document.cookie)
+    });
+    return !(result && result.result === true);
+  } catch (error) {
+    return false;
+  }
+}
+
 let todayFirstCardLoading = false;
 
 async function loadTodayFirstCard() {
@@ -370,6 +412,14 @@ async function loadTodayFirstCard() {
       setTodayFirstCardState('需打开 iTalent', {
         muted: true,
         title: '需要打开任意 iTalent 页面以读取登录态'
+      });
+      return;
+    }
+
+    if (await isITalentLoggedOut(tab)) {
+      setTodayFirstCardState('需登录', {
+        muted: true,
+        title: '当前 iTalent 页面未登录，登录后再刷新今日首卡'
       });
       return;
     }
@@ -489,6 +539,15 @@ async function runStatistics(options = {}) {
           title: '需要打开任意 iTalent 页面以自动统计'
         });
       }
+      return;
+    }
+
+    if (await isITalentLoggedOut(tab)) {
+      showITalentLoginStatus();
+      setTodayFirstCardState('需登录', {
+        muted: true,
+        title: '当前 iTalent 页面未登录，登录后再开始统计'
+      });
       return;
     }
 
