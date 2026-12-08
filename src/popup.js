@@ -40,6 +40,8 @@ let copyFeedbackTimer = null;
 let lastResult = null;
 const ITALENT_HOME_URL = 'https://www.italent.cn/';
 let lastITalentUrl = ITALENT_HOME_URL;
+const LOGIN_COOKIE_PREFIX = ['key', ''].join('-');
+const LOGIN_SYNC_COOKIE = ['italentLogin', 'Sync'].join('');
 
 // 节假日数据源：CDN 优先，镜像回退；全部失败则使用扩展内置表
 const HOLIDAY_SOURCES = [
@@ -287,18 +289,18 @@ function showITalentRequiredStatus() {
 }
 
 function showITalentLoginStatus() {
-  statusText.textContent = '请先完成 iTalent 登录：';
+  statusText.textContent = '当前入口未拿到 iTalent 登录态：';
 
   const link = document.createElement('a');
   link.href = 'https://www.italent.cn/';
-  link.textContent = '打开 iTalent 登录页';
+  link.textContent = '打开网页端登录';
   link.addEventListener('click', event => {
     event.preventDefault();
     chrome.tabs.create({ url: link.href });
   });
 
   statusText.appendChild(link);
-  statusText.appendChild(document.createTextNode('，登录后再点击“开始统计”'));
+  statusText.appendChild(document.createTextNode('。钉钉等工作台入口单点登录后不会回写网页登录态，请用网页端扫码登录或重新从工作台进入后再点击“开始统计”'));
   statusText.className = 'status error';
   statusText.classList.remove('hidden');
 }
@@ -317,6 +319,41 @@ async function rememberITalentUrl(url) {
   } catch (e) {
     console.log('保存 iTalent 页面地址失败:', e);
   }
+}
+
+function readITalentLoginState(tab) {
+  return chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: probeITalentCookies,
+    args: [LOGIN_COOKIE_PREFIX, LOGIN_SYNC_COOKIE]
+  });
+}
+
+function probeITalentCookies(loginPrefix, syncKey) {
+  const parts = String(document.cookie || '').split(';');
+  const keys = [];
+  const values = [];
+  for (const part of parts) {
+    const at = part.indexOf('=');
+    if (at > 0) {
+      keys.push(part.slice(0, at).trim());
+      values.push(part.slice(at + 1));
+    }
+    if (keys.length > 64) break;
+  }
+  let loggedIn = false;
+  for (let i = 0; i < keys.length; i++) {
+    const name = keys[i];
+    if (name.length > loginPrefix.length && name.slice(0, loginPrefix.length) === loginPrefix && values[i] === 'true') {
+      loggedIn = true;
+      break;
+    }
+  }
+  return { loggedIn, synced: keys.indexOf(syncKey) >= 0 };
+}
+
+function isITalentLoggedInCookieState(state) {
+  return Boolean(state) && state.loggedIn === true && state.synced === true;
 }
 
 function formatFirstCardTime(value) {
@@ -366,7 +403,9 @@ async function findITalentTabForLookup() {
   if (activeTab && isAllowedITalentUrl(activeTab.url)) return activeTab;
 
   const tabs = await chrome.tabs.query({ url: ['https://*.italent.cn/*'] });
-  return tabs.find(tab => isAllowedITalentUrl(tab.url)) || null;
+  const candidates = tabs.filter(tab => isAllowedITalentUrl(tab.url));
+  const attendanceView = candidates.find(tab => /EmpAttendanceDataList/.test(tab.url));
+  return attendanceView || candidates[0] || null;
 }
 
 function isITalentLoginPage(url) {
@@ -384,11 +423,8 @@ async function isITalentLoggedOut(tab) {
   if (isITalentLoginPage(tab.url)) return true;
 
   try {
-    const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: () => /(?:^|;\s*)key-\d+=true/i.test(document.cookie)
-    });
-    return !(result && result.result === true);
+    const [result] = await readITalentLoginState(tab);
+    return !isITalentLoggedInCookieState(result && result.result);
   } catch (error) {
     return false;
   }
@@ -419,7 +455,7 @@ async function loadTodayFirstCard() {
     if (await isITalentLoggedOut(tab)) {
       setTodayFirstCardState('需登录', {
         muted: true,
-        title: '当前 iTalent 页面未登录，登录后再刷新今日首卡'
+        title: '当前页面未同步到 iTalent 登录态（工作台单点登录常见），请用网页端登录后再刷新今日首卡'
       });
       return;
     }
@@ -546,7 +582,7 @@ async function runStatistics(options = {}) {
       showITalentLoginStatus();
       setTodayFirstCardState('需登录', {
         muted: true,
-        title: '当前 iTalent 页面未登录，登录后再开始统计'
+        title: '当前页面未同步到 iTalent 登录态（工作台单点登录常见），请用网页端登录后再开始统计'
       });
       return;
     }
@@ -1334,10 +1370,8 @@ async function executeAttendanceStats(config) {
   }
 
   function getCurrentStaffId() {
-    const cookieKey = document.cookie.split(';')
-      .map(part => part.trim())
-      .find(part => /^key-\d+=true$/.test(part));
-    return cookieKey ? cookieKey.match(/^key-(\d+)=/)[1] : '';
+    const staffIdMatch = `${location.href} ${document.body ? document.body.innerText : ''}`.match(/(?:StaffId|staffId|staffid)=(\d{4,})/);
+    return staffIdMatch ? staffIdMatch[1] : '';
   }
 
   function getLatestAttendanceTableUrl() {
@@ -1977,7 +2011,7 @@ async function executeAttendanceStats(config) {
 
   const allRecordsMap = new Map();
   const currentMonthRange = getCurrentMonthRange();
-  const apiTargetRange = AUTO_CURRENT_MONTH ? currentMonthRange : getPageAttendanceDateRange();
+  let apiTargetRange = AUTO_CURRENT_MONTH ? currentMonthRange : getPageAttendanceDateRange();
   let dataSource = 'dom';
   let apiDebug = null;
   let apiError = null;
@@ -1990,6 +2024,8 @@ async function executeAttendanceStats(config) {
       if (apiResult.records.length > 0 && apiResult.total <= apiResult.records.length) {
         apiResult.records.forEach(r => allRecordsMap.set(r.date, r));
         dataSource = 'api';
+      } else if (apiResult.records.length === 0) {
+        apiError = '接口未返回考勤数据，改按页面当前日期范围读取';
       } else {
         apiError = `接口返回不完整: total=${apiResult.total}, received=${apiResult.records.length}`;
       }
@@ -1998,6 +2034,24 @@ async function executeAttendanceStats(config) {
     }
   } else {
     apiError = '未识别到页面当前考勤日期范围';
+  }
+
+  // 接口无数据时，页面可能停在其他月份：按页面实际日期范围再读一次
+  if (apiTargetRange && allRecordsMap.size === 0) {
+    const pageRange = getPageAttendanceDateRange();
+    if (pageRange && (pageRange.startDate !== apiTargetRange.startDate || pageRange.endDate !== apiTargetRange.endDate)) {
+      try {
+        const retryResult = await fetchAttendanceRecordsFromApi(pageRange);
+        if (retryResult.records.length > 0 && retryResult.total <= retryResult.records.length) {
+          retryResult.records.forEach(r => allRecordsMap.set(r.date, r));
+          dataSource = 'api';
+          apiTargetRange = pageRange;
+          apiError = null;
+        }
+      } catch (e) {
+        apiError = `${apiError}；按页面日期重试失败: ${e.message || String(e)}`;
+      }
+    }
   }
 
   // 辅助函数：处理提取结果，检查是否有错误
