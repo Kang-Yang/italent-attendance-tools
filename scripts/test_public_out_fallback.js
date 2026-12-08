@@ -6,6 +6,37 @@ const repoRoot = path.resolve(__dirname, '..');
 const popupSource = fs.readFileSync(path.join(repoRoot, 'src', 'popup.js'), 'utf8');
 const coreStart = popupSource.indexOf('async function executeAttendanceStats(config) {');
 
+function extractFunction(name) {
+  const marker = 'function ' + name + '(';
+  const start = popupSource.indexOf(marker);
+  if (start < 0) throw new Error('未找到函数: ' + name);
+  let depth = 0;
+  let started = false;
+  for (let i = popupSource.indexOf('{', start); i < popupSource.length; i++) {
+    if (popupSource[i] === '{') { depth++; started = true; }
+    if (popupSource[i] === '}') { depth--; if (started && depth === 0) return popupSource.slice(start, i + 1); }
+  }
+  throw new Error('函数未闭合: ' + name);
+}
+
+const loginChecks = [
+  ['网页扫码登录识别为已登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; italentLoginSync=1796693771782; key-123=true' }, true],
+  ['钉钉工作台未回写登录态识别为未登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-123=false' }, false],
+  ['缺少同步标记时不判为已登录', { cookie: 'key-123=true' }, false],
+  ['空 cookie 不判为已登录', { cookie: '' }, false]
+];
+
+loginChecks.forEach(([name, doc, expected]) => {
+  const probeITalentCookies = vm.runInNewContext(
+    `(function(document) { return (${extractFunction('probeITalentCookies')}); })(document)`,
+    { document: doc }
+  );
+  const state = probeITalentCookies('key-', 'italentLoginSync');
+  const actual = state.loggedIn && state.synced;
+  if (actual !== expected) throw new Error(`${name}: 期望 ${expected}，实际 ${actual}`);
+  console.log('PASS', name);
+});
+
 if (coreStart < 0) {
   throw new Error('未找到考勤统计测试入口');
 }
