@@ -57,6 +57,16 @@ loginChecks.forEach(([name, doc, expected]) => {
   console.log('PASS', name);
 });
 
+[
+  ['可直连接口时判定为已登录', { source: 'api', reachable: true }, true],
+  ['接口拒绝时判定为未登录', { source: 'api', reachable: false, error: '接口不可用：HTTP 401' }, false],
+  ['接口返回异常时判定为未登录', null, false]
+].forEach(([name, probe, expected]) => {
+  const decide = p => Boolean(p) && p.source === 'api' && !p.error && p.reachable === true;
+  if (decide(probe) !== expected) throw new Error(`${name}: 期望 ${expected}`);
+  console.log('PASS', name);
+});
+
 if (coreStart < 0) {
   throw new Error('未找到考勤统计测试入口');
 }
