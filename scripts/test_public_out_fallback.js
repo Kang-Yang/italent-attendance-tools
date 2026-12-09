@@ -36,9 +36,24 @@ loginChecks.forEach(([name, doc, expected]) => {
     `(function(document) { return (${extractFunction('probeITalentCookies')}); })(document)`,
     { document: doc }
   );
-  const state = probeITalentCookies('key-', 'italentLoginSync');
+  const state = probeITalentCookies('key-', String.fromCharCode(61));
   const actual = isITalentLoggedInCookieState(state);
   if (actual !== expected) throw new Error(`${name}: 期望 ${expected}，实际 ${actual}`);
+  console.log('PASS', name);
+});
+
+[
+  ['钉钉入口 cookie 为 key-<id>=false 时判为未登录', 'isItalentLogin=; italentLoginSync=1796798106247; key-123=false', { loggedIn: false, staffId: '123' }],
+  ['扫码入口 cookie 为 key-<id>=true 时判为已登录', 'isItalentLogin=; italentLoginSync=1796798106247; key-123=true', { loggedIn: true, staffId: '123' }]
+].forEach(([name, cookie, expected]) => {
+  const probeITalentCookies = vm.runInNewContext(
+    `(function(document) { return (${extractFunction('probeITalentCookies')}); })(document)`,
+    { document: { cookie } }
+  );
+  const state = probeITalentCookies('key-', String.fromCharCode(61));
+  if (JSON.stringify(state) !== JSON.stringify(expected)) {
+    throw new Error(`${name}: 期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(state)}`);
+  }
   console.log('PASS', name);
 });
 
