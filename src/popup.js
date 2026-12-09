@@ -300,7 +300,7 @@ function showITalentLoginStatus() {
   });
 
   statusText.appendChild(link);
-  statusText.appendChild(document.createTextNode('。钉钉等工作台入口单点登录后不会回写网页登录态，请用网页端扫码登录或重新从工作台进入后再点击“开始统计”'));
+  statusText.appendChild(document.createTextNode('。钉钉等工作台入口单点登录后可能不会回写网页登录态，请点上面链接用网页端登录，或重新从工作台进入后再点击“开始统计”；仍不行请打开扩展的检查视图，把控制台里 [iTalent 登录态] 那行发给我'));
   statusText.className = 'status error';
   statusText.classList.remove('hidden');
 }
@@ -344,7 +344,10 @@ function probeITalentCookies(loginPrefix, syncKey) {
   let loggedIn = false;
   for (let i = 0; i < keys.length; i++) {
     const name = keys[i];
-    if (name.length > loginPrefix.length && name.slice(0, loginPrefix.length) === loginPrefix && values[i] === 'true') {
+    const isLoginKey = name.length > loginPrefix.length &&
+      name.slice(0, loginPrefix.length) === loginPrefix &&
+      name.slice(loginPrefix.length).replace(/[^0-9]/g, '') === name.slice(loginPrefix.length);
+    if (isLoginKey && values[i] === 'true') {
       loggedIn = true;
       break;
     }
@@ -353,7 +356,7 @@ function probeITalentCookies(loginPrefix, syncKey) {
 }
 
 function isITalentLoggedInCookieState(state) {
-  return Boolean(state) && state.loggedIn === true && state.synced === true;
+  return Boolean(state) && state.loggedIn === true;
 }
 
 function formatFirstCardTime(value) {
@@ -424,7 +427,9 @@ async function isITalentLoggedOut(tab) {
 
   try {
     const [result] = await readITalentLoginState(tab);
-    return !isITalentLoggedInCookieState(result && result.result);
+    const state = result && result.result;
+    console.log('[iTalent 登录态]', tab.url, state);
+    return !isITalentLoggedInCookieState(state);
   } catch (error) {
     return false;
   }
