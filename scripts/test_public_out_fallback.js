@@ -22,22 +22,18 @@ function extractFunction(name) {
 const loginChecks = [
   ['网页扫码登录识别为已登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; italentLoginSync=1796693771782; key-123=true' }, true],
   ['钉钉工作台未回写登录态识别为未登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-123=false' }, false],
-  ['缺少同步标记时仍识别为已登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-123=true' }, true],
-  ['非「key-数字」cookie 不判为已登录', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-abc=true' }, false],
-  ['空 cookie 不判为已登录', { cookie: '' }, false]
+  ['同步标记不影响 cookie 判定', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-123=true' }, true],
+  ['非「key-数字」cookie 不算登录 cookie', { cookie: 'isItalentLogin=; iTalent-tenantId=608842; key-abc=true' }, false],
+  ['空 cookie 不算登录 cookie', { cookie: '' }, false]
 ];
 
 loginChecks.forEach(([name, doc, expected]) => {
-  const isITalentLoggedInCookieState = vm.runInNewContext(
-    `(function() { return (${extractFunction('isITalentLoggedInCookieState')}); })()`,
-    { console }
-  );
   const probeITalentCookies = vm.runInNewContext(
     `(function(document) { return (${extractFunction('probeITalentCookies')}); })(document)`,
     { document: doc }
   );
   const state = probeITalentCookies('key-', String.fromCharCode(61));
-  const actual = isITalentLoggedInCookieState(state);
+  const actual = state.loggedIn;
   if (actual !== expected) throw new Error(`${name}: 期望 ${expected}，实际 ${actual}`);
   console.log('PASS', name);
 });
