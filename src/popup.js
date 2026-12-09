@@ -417,6 +417,23 @@ async function findITalentTabsForLookup() {
   return ordered;
 }
 
+// 直连考勤接口确认登录态：cookie 为 key-<id>=false 的页面（如钉钉入口）只要接口能返回数据就算可用
+async function isITalentApiReachable(tab) {
+  try {
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: executeAttendanceStats,
+      args: [{ lookupTodayFirstCard: true, staffId: lastITalentStaffId }]
+    });
+    const probe = result && result.result;
+    console.log('[iTalent 接口探测]', tab.url, probe && probe.source, probe && probe.debug && probe.debug.total, probe && probe.error);
+    return Boolean(probe) && probe.source === 'api' && !probe.error;
+  } catch (error) {
+    console.log('[iTalent 接口探测失败]', tab.url, error && error.message);
+    return false;
+  }
+}
+
 async function findITalentTabForLookup() {
   const loggedInTab = await findLoggedInITalentTab();
   if (loggedInTab) return loggedInTab;
@@ -424,46 +441,26 @@ async function findITalentTabForLookup() {
   return activeTab && isAllowedITalentUrl(activeTab.url) ? activeTab : null;
 }
 
-// 按“页面自己的登录态”挑选：钉钉入口页面可能是 key-<id>=false，而同浏览器网页端已登录，
-// 因此逐个检查所有 iTalent 页面，任何一页能读到 key-<id>=true 就使用那一页，两种登录方式互不依赖。
+// 逐个检查所有 iTalent 页面：cookie 有 key-<id>=true 的页面直接可用；
+// cookie 为 false 的页面（如钉钉入口）再直连接口试一次，接口认这个会话也算可用。
 async function findLoggedInITalentTab() {
   const tabs = await findITalentTabsForLookup();
   for (const tab of tabs) {
     const tested = await isITalentLoggedOut(tab);
     if (tested === 'logged-in') return tab;
   }
-  const pageTab = await findITalentPageTab(tabs);
-  if (pageTab) return pageTab;
+  const apiTab = await findITalentApiTab(tabs);
+  if (apiTab) return apiTab;
   return null;
 }
 
-// 兜底：页面 cookie 里 key-<id>=false 时，登录态仍可能有效（例如钉钉入口），
-// 所以再看该页是否真的渲染出了考勤数据，能渲染就当作已登录使用。
-async function findITalentPageTab(tabs) {
+// 用页面自己的会话直连考勤接口：能返回 biz_data 就说明该页面的登录态可用，不依赖页面 DOM
+async function findITalentApiTab(tabs) {
   for (const tab of tabs) {
     if (!/^https?:/.test(tab.url) || isITalentLoginPage(tab.url)) continue;
-    try {
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: probeITalentAttendancePage,
-        args: ['考勤日期']
-      });
-      const pageState = result && result.result;
-      if (pageState && (pageState.hasRows || pageState.hasAttendanceTable)) return tab;
-    } catch (error) {
-      // 页面未加载完成或不允许注入，继续看下一个
-    }
+    if (await isITalentApiReachable(tab)) return tab;
   }
   return null;
-}
-
-function probeITalentAttendancePage(dateColumnLabel) {
-  const text = document.body ? String(document.body.innerText || '') : '';
-  const pagination = text.match(/共\s*(\d+)\s*[条页]/);
-  return {
-    hasAttendanceTable: text.indexOf(dateColumnLabel) >= 0,
-    hasRows: Boolean(pagination && Number(pagination[1]) > 0)
-  };
 }
 
 function isITalentLoginPage(url) {
@@ -517,7 +514,7 @@ async function loadTodayFirstCard() {
       return;
     }
 
-    if ((await isITalentLoggedOut(tab)) === 'logged-out') {
+    if ((await isITalentLoggedOut(tab)) === 'logged-out' && !(await isITalentApiReachable(tab))) {
       setTodayFirstCardState('需登录', {
         muted: true,
         title: '当前页面还没有 iTalent 登录态，登录后再刷新今日首卡'
@@ -646,7 +643,7 @@ async function runStatistics(options = {}) {
       return;
     }
 
-    if ((await isITalentLoggedOut(tab)) === 'logged-out') {
+    if ((await isITalentLoggedOut(tab)) === 'logged-out' && !(await isITalentApiReachable(tab))) {
       showITalentLoginStatus();
       setTodayFirstCardState('需登录', {
         muted: true,
@@ -1638,15 +1635,35 @@ async function executeAttendanceStats(config) {
     };
   }
 
+  async function requestAttendanceRecords(range) {
+    try {
+      const apiResult = await fetchAttendanceRecordsFromApi(range);
+      return { ...apiResult, reachable: true };
+    } catch (error) {
+      return { records: [], total: 0, reachable: false, error: error.message || String(error) };
+    }
+  }
+
   if (TODAY_LOOKUP_ONLY) {
     const date = getTodayDateString();
 
     try {
-      const apiResult = await fetchAttendanceRecordsFromApi({
+      const apiResult = await requestAttendanceRecords({
         startDate: date,
         endDate: date
       });
       const todayRecord = apiResult.records.find(record => record.date === date) || null;
+
+      if (!todayRecord && !apiResult.reachable) {
+        return {
+          mode: 'todayFirstCard',
+          date,
+          firstCard: '--',
+          lastCard: '--',
+          source: 'api',
+          error: `接口不可用：${apiResult.error}`
+        };
+      }
 
       return {
         mode: 'todayFirstCard',
