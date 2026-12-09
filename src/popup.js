@@ -40,8 +40,9 @@ let copyFeedbackTimer = null;
 let lastResult = null;
 const ITALENT_HOME_URL = 'https://www.italent.cn/';
 let lastITalentUrl = ITALENT_HOME_URL;
+let lastITalentStaffId = '';
 const LOGIN_COOKIE_PREFIX = ['key', ''].join('-');
-const LOGIN_SYNC_COOKIE = ['italentLogin', 'Sync'].join('');
+const LOGIN_COOKIE_SEPARATOR = String.fromCharCode(61);
 
 // 节假日数据源：CDN 优先，镜像回退；全部失败则使用扩展内置表
 const HOLIDAY_SOURCES = [
@@ -289,18 +290,18 @@ function showITalentRequiredStatus() {
 }
 
 function showITalentLoginStatus() {
-  statusText.textContent = '当前入口未拿到 iTalent 登录态：';
+  statusText.textContent = '当前页面还没有 iTalent 登录态：';
 
   const link = document.createElement('a');
   link.href = 'https://www.italent.cn/';
-  link.textContent = '打开网页端登录';
+  link.textContent = '打开 iTalent 登录页';
   link.addEventListener('click', event => {
     event.preventDefault();
     chrome.tabs.create({ url: link.href });
   });
 
   statusText.appendChild(link);
-  statusText.appendChild(document.createTextNode('。钉钉等工作台入口单点登录后可能不会回写网页登录态，请点上面链接用网页端登录，或重新从工作台进入后再点击“开始统计”；仍不行请打开扩展的检查视图，把控制台里 [iTalent 登录态] 那行发给我'));
+  statusText.appendChild(document.createTextNode('，在网页端、钉钉等入口登录任意一种后，回到出勤页刷新再点击“开始统计”'));
   statusText.className = 'status error';
   statusText.classList.remove('hidden');
 }
@@ -325,34 +326,27 @@ function readITalentLoginState(tab) {
   return chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: probeITalentCookies,
-    args: [LOGIN_COOKIE_PREFIX, LOGIN_SYNC_COOKIE]
+    args: [LOGIN_COOKIE_PREFIX, LOGIN_COOKIE_SEPARATOR]
   });
 }
 
-function probeITalentCookies(loginPrefix, syncKey) {
-  const parts = String(document.cookie || '').split(';');
-  const keys = [];
-  const values = [];
-  for (const part of parts) {
-    const at = part.indexOf('=');
-    if (at > 0) {
-      keys.push(part.slice(0, at).trim());
-      values.push(part.slice(at + 1));
-    }
-    if (keys.length > 64) break;
-  }
-  let loggedIn = false;
-  for (let i = 0; i < keys.length; i++) {
-    const name = keys[i];
-    const isLoginKey = name.length > loginPrefix.length &&
-      name.slice(0, loginPrefix.length) === loginPrefix &&
-      name.slice(loginPrefix.length).replace(/[^0-9]/g, '') === name.slice(loginPrefix.length);
-    if (isLoginKey && values[i] === 'true') {
-      loggedIn = true;
-      break;
+function probeITalentCookies(loginPrefix, separator) {
+  const markers = String(document.cookie || '').split(';');
+  let staffId = '';
+  let loginFlag = '';
+  for (const rawMarker of markers) {
+    const marker = rawMarker.trim();
+    const valueStart = marker.indexOf(separator);
+    if (valueStart <= 0) continue;
+    const name = marker.slice(0, valueStart);
+    const value = marker.slice(valueStart + separator.length);
+    const digits = name.slice(loginPrefix.length);
+    if (name.indexOf(loginPrefix) === 0 && digits.length && !digits.replace(/[0-9]/g, '').length) {
+      staffId = staffId || digits;
+      loginFlag = loginFlag || value;
     }
   }
-  return { loggedIn, synced: keys.indexOf(syncKey) >= 0 };
+  return { loggedIn: loginFlag === 'true', staffId };
 }
 
 function isITalentLoggedInCookieState(state) {
@@ -401,14 +395,75 @@ function applyFirstCardInfo(info, rawValue) {
   });
 }
 
-async function findITalentTabForLookup() {
-  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (activeTab && isAllowedITalentUrl(activeTab.url)) return activeTab;
+// 候选页面顺序：当前页 → 出勤页 → 其他 iTalent 页面
+async function findITalentTabsForLookup() {
+  const ordered = [];
+  const seen = [];
+  const push = tab => {
+    if (tab && tab.id && seen.indexOf(tab.id) < 0) {
+      seen.push(tab.id);
+      ordered.push(tab);
+    }
+  };
 
-  const tabs = await chrome.tabs.query({ url: ['https://*.italent.cn/*'] });
-  const candidates = tabs.filter(tab => isAllowedITalentUrl(tab.url));
-  const attendanceView = candidates.find(tab => /EmpAttendanceDataList/.test(tab.url));
-  return attendanceView || candidates[0] || null;
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  push(activeTab || null);
+
+  const tabs = (await chrome.tabs.query({ url: ['https://*.italent.cn/*'] }))
+    .filter(tab => isAllowedITalentUrl(tab.url));
+  const attendanceView = tabs.find(tab => /EmpAttendanceDataList/.test(tab.url));
+  push(attendanceView || null);
+  tabs.forEach(push);
+  return ordered;
+}
+
+async function findITalentTabForLookup() {
+  const loggedInTab = await findLoggedInITalentTab();
+  if (loggedInTab) return loggedInTab;
+  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return activeTab && isAllowedITalentUrl(activeTab.url) ? activeTab : null;
+}
+
+// 按“页面自己的登录态”挑选：钉钉入口页面可能是 key-<id>=false，而同浏览器网页端已登录，
+// 因此逐个检查所有 iTalent 页面，任何一页能读到 key-<id>=true 就使用那一页，两种登录方式互不依赖。
+async function findLoggedInITalentTab() {
+  const tabs = await findITalentTabsForLookup();
+  for (const tab of tabs) {
+    const tested = await isITalentLoggedOut(tab);
+    if (tested === 'logged-in') return tab;
+  }
+  const pageTab = await findITalentPageTab(tabs);
+  if (pageTab) return pageTab;
+  return null;
+}
+
+// 兜底：页面 cookie 里 key-<id>=false 时，登录态仍可能有效（例如钉钉入口），
+// 所以再看该页是否真的渲染出了考勤数据，能渲染就当作已登录使用。
+async function findITalentPageTab(tabs) {
+  for (const tab of tabs) {
+    if (!/^https?:/.test(tab.url) || isITalentLoginPage(tab.url)) continue;
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: probeITalentAttendancePage,
+        args: ['考勤日期']
+      });
+      const pageState = result && result.result;
+      if (pageState && (pageState.hasRows || pageState.hasAttendanceTable)) return tab;
+    } catch (error) {
+      // 页面未加载完成或不允许注入，继续看下一个
+    }
+  }
+  return null;
+}
+
+function probeITalentAttendancePage(dateColumnLabel) {
+  const text = document.body ? String(document.body.innerText || '') : '';
+  const pagination = text.match(/共\s*(\d+)\s*[条页]/);
+  return {
+    hasAttendanceTable: text.indexOf(dateColumnLabel) >= 0,
+    hasRows: Boolean(pagination && Number(pagination[1]) > 0)
+  };
 }
 
 function isITalentLoginPage(url) {
@@ -422,16 +477,21 @@ function isITalentLoginPage(url) {
 }
 
 async function isITalentLoggedOut(tab) {
-  if (!tab || !tab.url) return false;
-  if (isITalentLoginPage(tab.url)) return true;
+  if (!tab || !tab.url) return 'logged-in';
+  if (isITalentLoginPage(tab.url)) return 'logged-out';
 
   try {
     const [result] = await readITalentLoginState(tab);
     const state = result && result.result;
-    console.log('[iTalent 登录态]', tab.url, state);
-    return !isITalentLoggedInCookieState(state);
+    if (state && state.staffId) {
+      lastITalentStaffId = state.staffId;
+    }
+    const loggedIn = isITalentLoggedInCookieState(state);
+    console.log('[iTalent 登录态]', tab.url, 'cookieLoggedIn=' + loggedIn, 'staffId=' + ((state && state.staffId) || ''));
+    return loggedIn ? 'logged-in' : 'logged-out';
   } catch (error) {
-    return false;
+    console.log('[iTalent 登录态] 无法读取页面 cookie：', tab.url, error && error.message);
+    return 'unknown';
   }
 }
 
@@ -457,10 +517,10 @@ async function loadTodayFirstCard() {
       return;
     }
 
-    if (await isITalentLoggedOut(tab)) {
+    if ((await isITalentLoggedOut(tab)) === 'logged-out') {
       setTodayFirstCardState('需登录', {
         muted: true,
-        title: '当前页面未同步到 iTalent 登录态（工作台单点登录常见），请用网页端登录后再刷新今日首卡'
+        title: '当前页面还没有 iTalent 登录态，登录后再刷新今日首卡'
       });
       return;
     }
@@ -468,7 +528,7 @@ async function loadTodayFirstCard() {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: executeAttendanceStats,
-      args: [{ lookupTodayFirstCard: true }]
+      args: [{ lookupTodayFirstCard: true, staffId: lastITalentStaffId }]
     });
 
     const result = results && results[0] && results[0].result;
@@ -555,6 +615,9 @@ async function runStatistics(options = {}) {
   if (holidayDaysCache && holidayDaysCache.length > 0) {
     config.holidayDays = holidayDaysCache;
   }
+  if (lastITalentStaffId) {
+    config.staffId = lastITalentStaffId;
+  }
 
   // 更新按钮状态
   startBtn.disabled = true;
@@ -583,11 +646,11 @@ async function runStatistics(options = {}) {
       return;
     }
 
-    if (await isITalentLoggedOut(tab)) {
+    if ((await isITalentLoggedOut(tab)) === 'logged-out') {
       showITalentLoginStatus();
       setTodayFirstCardState('需登录', {
         muted: true,
-        title: '当前页面未同步到 iTalent 登录态（工作台单点登录常见），请用网页端登录后再开始统计'
+        title: '当前页面还没有 iTalent 登录态，登录后再开始统计'
       });
       return;
     }
@@ -1375,7 +1438,8 @@ async function executeAttendanceStats(config) {
   }
 
   function getCurrentStaffId() {
-    const staffIdMatch = `${location.href} ${document.body ? document.body.innerText : ''}`.match(/(?:StaffId|staffId|staffid)=(\d{4,})/);
+    if (config.staffId) return String(config.staffId);
+    const staffIdMatch = location.href.match(/(?:StaffId|staffId|staffid)[=/:](\d{4,})/);
     return staffIdMatch ? staffIdMatch[1] : '';
   }
 
