@@ -349,10 +349,6 @@ function probeITalentCookies(loginPrefix, separator) {
   return { loggedIn: loginFlag === 'true', staffId };
 }
 
-function isITalentLoggedInCookieState(state) {
-  return Boolean(state) && state.loggedIn === true;
-}
-
 function formatFirstCardTime(value) {
   const text = String(value || '').trim();
   const timeMatch = text.match(/\d{2}:\d{2}:\d{2}/);
@@ -417,23 +413,6 @@ async function findITalentTabsForLookup() {
   return ordered;
 }
 
-// 直连考勤接口确认登录态：接口能返回数据就算可用，与页面 cookie 的 key-<id> 取值无关
-async function isITalentApiReachable(tab) {
-  try {
-    const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: executeAttendanceStats,
-      args: [{ lookupTodayFirstCard: true, staffId: lastITalentStaffId }]
-    });
-    const probe = result && result.result;
-    console.log('[iTalent 接口探测]', tab.url, probe && probe.source, probe && probe.debug && probe.debug.total, probe && probe.error);
-    return Boolean(probe) && probe.source === 'api' && !probe.error && probe.reachable === true;
-  } catch (error) {
-    console.log('[iTalent 接口探测失败]', tab.url, error && error.message);
-    return false;
-  }
-}
-
 async function findITalentTabForLookup() {
   const loggedInTab = await findLoggedInITalentTab();
   if (loggedInTab) return loggedInTab;
@@ -441,15 +420,16 @@ async function findITalentTabForLookup() {
   return activeTab && isAllowedITalentUrl(activeTab.url) ? activeTab : null;
 }
 
-// 逐个检查所有 iTalent 页面，最终以考勤接口能否返回数据为准，cookie 只用来取出员工 ID。
+// 只挑真正在做考勤的页面，正式统计时由接口结果统一判定登录态，避免重复探测请求
 async function findLoggedInITalentTab() {
   const tabs = await findITalentTabsForLookup();
   for (const tab of tabs) {
     if (isITalentLoginPage(tab.url)) continue;
     await isITalentLoggedOut(tab);
-    if (await isITalentApiReachable(tab)) return tab;
+    if (/EmpAttendanceDataList/.test(tab.url)) return tab;
   }
-  return null;
+  const anyTab = tabs.find(tab => !isITalentLoginPage(tab.url));
+  return anyTab || null;
 }
 
 function isITalentLoginPage(url) {
@@ -472,9 +452,7 @@ async function isITalentLoggedOut(tab) {
     if (state && state.staffId) {
       lastITalentStaffId = state.staffId;
     }
-    const loggedIn = isITalentLoggedInCookieState(state);
-    console.log('[iTalent 登录态]', tab.url, 'cookieLoggedIn=' + loggedIn, 'staffId=' + ((state && state.staffId) || ''));
-    return loggedIn ? 'logged-in' : 'logged-out';
+    return state && state.staffId ? 'staff-known' : 'staff-unknown';
   } catch (error) {
     console.log('[iTalent 登录态] 无法读取页面 cookie：', tab.url, error && error.message);
     return 'unknown';
@@ -504,14 +482,6 @@ async function loadTodayFirstCard() {
     }
 
     await isITalentLoggedOut(tab);
-    if (!(await isITalentApiReachable(tab))) {
-      setTodayFirstCardState('需登录', {
-        muted: true,
-        title: '当前页面还没有 iTalent 登录态，登录后再刷新今日首卡'
-      });
-      return;
-    }
-
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: executeAttendanceStats,
@@ -519,6 +489,13 @@ async function loadTodayFirstCard() {
     });
 
     const result = results && results[0] && results[0].result;
+    if (result && result.error === 'NOT_LOGGED_IN') {
+      setTodayFirstCardState('需登录', {
+        muted: true,
+        title: '当前页面还没有 iTalent 登录态，登录后再刷新今日首卡'
+      });
+      return;
+    }
     if (!result || result.error) {
       setTodayFirstCardState('暂不可用', {
         muted: true,
@@ -634,15 +611,6 @@ async function runStatistics(options = {}) {
     }
 
     await isITalentLoggedOut(tab);
-    if (!(await isITalentApiReachable(tab))) {
-      showITalentLoginStatus();
-      setTodayFirstCardState('需登录', {
-        muted: true,
-        title: '当前页面还没有 iTalent 登录态，登录后再开始统计'
-      });
-      return;
-    }
-
     rememberITalentUrl(tab.url);
 
     // 注入并执行脚本
@@ -654,6 +622,15 @@ async function runStatistics(options = {}) {
 
     if (results && results[0] && results[0].result) {
       const result = results[0].result;
+
+      if (result.error === 'NOT_LOGGED_IN') {
+        showITalentLoginStatus();
+        setTodayFirstCardState('需登录', {
+          muted: true,
+          title: '当前页面还没有 iTalent 登录态，登录后再开始统计'
+        });
+        return;
+      }
 
       // 检查是否有缺失列错误
       if (result.error === 'MISSING_COLUMNS') {
@@ -1651,9 +1628,9 @@ async function executeAttendanceStats(config) {
           date,
           firstCard: '--',
           lastCard: '--',
-        source: 'api',
-        reachable: false,
-        error: `接口不可用：${apiResult.error}`
+          source: 'api',
+          reachable: false,
+          error: `接口不可用：${apiResult.error}`
         };
       }
 
@@ -2109,7 +2086,13 @@ async function executeAttendanceStats(config) {
         apiError = `接口返回不完整: total=${apiResult.total}, received=${apiResult.records.length}`;
       }
     } catch (e) {
-      apiError = e.message || String(e);
+      const message = e.message || String(e);
+      // 接口直接拒绝（401 等）说明没登录，不必再走页面采集；接口不稳或页面不对则继续回退
+      const rejected = /\bHTTP (401|403|419|302)\b/.test(message) || message === '接口响应缺少 biz_data';
+      if (rejected) {
+        return { error: 'NOT_LOGGED_IN', message };
+      }
+      apiError = message;
     }
   } else {
     apiError = '未识别到页面当前考勤日期范围';
