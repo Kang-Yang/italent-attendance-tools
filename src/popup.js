@@ -284,13 +284,29 @@ function showITalentRequiredStatus() {
   });
 
   statusText.appendChild(link);
-  statusText.appendChild(document.createTextNode('，打开后重新打开扩展即可统计'));
-  statusText.className = 'status error';
+  statusText.appendChild(document.createTextNode('，再点击扩展即可统计'));
+  statusText.className = 'status warning';
   statusText.classList.remove('hidden');
 }
 
-function showITalentLoginStatus() {
-  statusText.textContent = '当前页面还没有 iTalent 登录态：';
+function getResultFailureMessage(result) {
+  if (!result) return '';
+  if (result.message) return String(result.message);
+  if (typeof result.error === 'string' && result.error !== 'NOT_LOGGED_IN' && result.error !== 'API_UNAVAILABLE') {
+    return result.error;
+  }
+  return '';
+}
+
+function showITalentLoginStatus(detail = '') {
+  const reason = String(detail || '').trim();
+  statusText.textContent = '';
+
+  const lead = document.createElement('span');
+  lead.textContent = reason
+    ? `iTalent 登录态已失效（${reason}）。请`
+    : 'iTalent 登录态已失效。请';
+  statusText.appendChild(lead);
 
   const link = document.createElement('a');
   link.href = 'https://www.italent.cn/';
@@ -301,9 +317,311 @@ function showITalentLoginStatus() {
   });
 
   statusText.appendChild(link);
-  statusText.appendChild(document.createTextNode('，在网页端、钉钉等入口登录任意一种后，回到出勤页刷新再点击“开始统计”'));
+  statusText.appendChild(document.createTextNode('完成登录后，再回来点击“开始统计”（无需保持出勤页打开）。'));
   statusText.className = 'status error';
   statusText.classList.remove('hidden');
+}
+
+const AUTH_COOKIE_NAME_RE = /^(key-\d+|Tita_PC|ssn_Tita_PC)$/i;
+const AUTH_COOKIE_SNAPSHOT_KEY = 'italentAuthCookieSnapshot';
+const COOKIE_RENEW_EPS_SEC = 60;
+
+function formatCookieExpiry(cookie) {
+  if (!cookie) return '未知';
+  if (cookie.session) return 'Session（随浏览器会话）';
+  if (!Number.isFinite(cookie.expirationDate)) return '未知';
+  const expiresAt = new Date(cookie.expirationDate * 1000);
+  const remainMs = expiresAt.getTime() - Date.now();
+  const remainMin = Math.round(remainMs / 60000);
+  const remainText = remainMs <= 0
+    ? '已过期'
+    : (Math.abs(remainMin) >= 60
+      ? `约剩余 ${Math.round(remainMin / 60)} 小时`
+      : `约剩余 ${remainMin} 分钟`);
+  return `${expiresAt.toISOString()}（本地 ${expiresAt.toLocaleString()}，${remainText}）`;
+}
+
+function formatExpiryFromEpochSec(expirationDate, session) {
+  return formatCookieExpiry({ expirationDate, session: Boolean(session) });
+}
+
+function summarizeAuthCookie(cookie) {
+  const isKey = /^key-\d+$/i.test(cookie.name || '');
+  const rawValue = String(cookie.value || '');
+  return {
+    name: cookie.name,
+    domain: cookie.domain,
+    path: cookie.path,
+    valuePreview: isKey
+      ? rawValue
+      : `${rawValue.slice(0, 8)}…(len=${rawValue.length})`,
+    expires: formatCookieExpiry(cookie),
+    expirationDate: cookie.expirationDate || null,
+    session: Boolean(cookie.session),
+    httpOnly: Boolean(cookie.httpOnly),
+    secure: Boolean(cookie.secure),
+    sameSite: cookie.sameSite || ''
+  };
+}
+
+function buildAuthCookieSnapshot(authCookies, inspectedAt) {
+  const cookies = {};
+  (authCookies || []).forEach(item => {
+    cookies[item.name] = {
+      expirationDate: item.expirationDate,
+      session: item.session,
+      valuePreview: item.valuePreview,
+      domain: item.domain
+    };
+  });
+  return { inspectedAt, cookies };
+}
+
+function describeAuthCookieChanges(previous, current) {
+  if (!previous || !previous.cookies) {
+    return {
+      status: 'baseline',
+      summary: '首次记录 cookie 快照，尚无对比基线',
+      changes: []
+    };
+  }
+
+  const prevMap = previous.cookies || {};
+  const currMap = current.cookies || {};
+  const names = Array.from(new Set([...Object.keys(prevMap), ...Object.keys(currMap)])).sort();
+  const changes = [];
+
+  names.forEach(name => {
+    const prev = prevMap[name];
+    const curr = currMap[name];
+    if (!prev && curr) {
+      changes.push({
+        name,
+        type: '新增',
+        previousExpires: null,
+        currentExpires: formatExpiryFromEpochSec(curr.expirationDate, curr.session),
+        extendedSeconds: null,
+        valueChanged: true
+      });
+      return;
+    }
+    if (prev && !curr) {
+      changes.push({
+        name,
+        type: '消失',
+        previousExpires: formatExpiryFromEpochSec(prev.expirationDate, prev.session),
+        currentExpires: null,
+        extendedSeconds: null,
+        valueChanged: true
+      });
+      return;
+    }
+
+    const prevExp = Number(prev.expirationDate) || 0;
+    const currExp = Number(curr.expirationDate) || 0;
+    const extendedSeconds = Math.round(currExp - prevExp);
+    const valueChanged = prev.valuePreview !== curr.valuePreview;
+
+    if (extendedSeconds > COOKIE_RENEW_EPS_SEC) {
+      changes.push({
+        name,
+        type: valueChanged ? '自动续签（过期延长且值变化）' : '自动续签（仅过期延长）',
+        previousExpires: formatExpiryFromEpochSec(prev.expirationDate, prev.session),
+        currentExpires: formatExpiryFromEpochSec(curr.expirationDate, curr.session),
+        extendedSeconds,
+        extendedHours: Math.round((extendedSeconds / 3600) * 10) / 10,
+        valueChanged,
+        gapFromPreviousInspectSec: previous.inspectedAt
+          ? Math.round((Date.parse(current.inspectedAt) - Date.parse(previous.inspectedAt)) / 1000)
+          : null
+      });
+      return;
+    }
+
+    if (extendedSeconds < -COOKIE_RENEW_EPS_SEC) {
+      changes.push({
+        name,
+        type: valueChanged ? '过期缩短（值也变化）' : '过期缩短',
+        previousExpires: formatExpiryFromEpochSec(prev.expirationDate, prev.session),
+        currentExpires: formatExpiryFromEpochSec(curr.expirationDate, curr.session),
+        extendedSeconds,
+        valueChanged
+      });
+      return;
+    }
+
+    if (valueChanged) {
+      changes.push({
+        name,
+        type: '值变化（过期几乎不变）',
+        previousExpires: formatExpiryFromEpochSec(prev.expirationDate, prev.session),
+        currentExpires: formatExpiryFromEpochSec(curr.expirationDate, curr.session),
+        extendedSeconds,
+        valueChanged: true
+      });
+    }
+  });
+
+  const renewed = changes.filter(item => String(item.type).indexOf('自动续签') === 0);
+  if (renewed.length) {
+    return {
+      status: 'renewed',
+      summary: `检测到自动续签：${renewed.map(item => `${item.name}(+${item.extendedHours}h)`).join('，')}`,
+      previousInspectedAt: previous.inspectedAt,
+      currentInspectedAt: current.inspectedAt,
+      changes
+    };
+  }
+  if (changes.length) {
+    return {
+      status: 'changed',
+      summary: `cookie 有变化但未见明显续签：${changes.map(item => `${item.name}:${item.type}`).join('；')}`,
+      previousInspectedAt: previous.inspectedAt,
+      currentInspectedAt: current.inspectedAt,
+      changes
+    };
+  }
+  return {
+    status: 'unchanged',
+    summary: '相对上次快照，会话 cookie 过期时间与值预览均无明显变化',
+    previousInspectedAt: previous.inspectedAt,
+    currentInspectedAt: current.inspectedAt,
+    changes: []
+  };
+}
+
+async function listITalentAuthCookies() {
+  if (!chrome.cookies || !chrome.cookies.getAll) return [];
+  const cookies = await chrome.cookies.getAll({ domain: 'italent.cn' });
+  return (cookies || [])
+    .filter(cookie => AUTH_COOKIE_NAME_RE.test(cookie && cookie.name ? cookie.name : ''))
+    .map(summarizeAuthCookie)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function logITalentAuthDiagnostics(reason = '', extra = {}) {
+  try {
+    const authCookies = await listITalentAuthCookies();
+    const keyCookie = authCookies.find(item => /^key-\d+$/i.test(item.name));
+    const sessionCookies = authCookies.filter(item => /^(Tita_PC|ssn_Tita_PC)$/i.test(item.name));
+    const inspectedAt = new Date().toISOString();
+    const currentSnapshot = buildAuthCookieSnapshot(authCookies, inspectedAt);
+
+    let previousSnapshot = null;
+    try {
+      const saved = await chrome.storage.local.get([AUTH_COOKIE_SNAPSHOT_KEY]);
+      previousSnapshot = saved[AUTH_COOKIE_SNAPSHOT_KEY] || null;
+    } catch (error) {
+      console.log('[iTalent 登录诊断] 读取上次 cookie 快照失败:', error && error.message);
+    }
+
+    const renewal = describeAuthCookieChanges(previousSnapshot, currentSnapshot);
+    try {
+      await chrome.storage.local.set({ [AUTH_COOKIE_SNAPSHOT_KEY]: currentSnapshot });
+    } catch (error) {
+      console.log('[iTalent 登录诊断] 保存 cookie 快照失败:', error && error.message);
+    }
+
+    const payload = {
+      reason: reason || '诊断',
+      inspectedAt,
+      staffId: lastITalentStaffId || (keyCookie ? keyCookie.name.replace(/^key-/i, '') : ''),
+      hasKeyCookie: Boolean(keyCookie),
+      hasSessionCookie: sessionCookies.length > 0,
+      renewal,
+      authCookies,
+      ...extra
+    };
+    console.log('[iTalent 登录诊断]', payload);
+    if (renewal.status === 'renewed') {
+      console.log('[iTalent 续签检测]', renewal.summary, renewal);
+    } else {
+      console.log('[iTalent 续签检测]', renewal.summary);
+    }
+    if (authCookies.length) {
+      console.table(authCookies.map(item => ({
+        name: item.name,
+        domain: item.domain,
+        expires: item.expires,
+        httpOnly: item.httpOnly,
+        secure: item.secure,
+        sameSite: item.sameSite,
+        valuePreview: item.valuePreview
+      })));
+    } else {
+      console.warn('[iTalent 登录诊断] 未读到 key-* / Tita_PC / ssn_Tita_PC');
+    }
+    return payload;
+  } catch (error) {
+    console.warn('[iTalent 登录诊断] 失败:', error && error.message);
+    return null;
+  }
+}
+
+// 从浏览器 cookie 读取员工 ID（key-<数字>），不依赖已打开的标签页
+async function readStaffIdFromCookies() {
+  if (!chrome.cookies || !chrome.cookies.getAll) return '';
+  try {
+    const cookies = await chrome.cookies.getAll({ domain: 'italent.cn' });
+    for (const cookie of cookies) {
+      const match = /^key-(\d+)$/i.exec(cookie && cookie.name ? cookie.name : '');
+      if (match) {
+        lastITalentStaffId = match[1];
+        return match[1];
+      }
+    }
+  } catch (error) {
+    console.log('[iTalent] 读取 cookie 员工 ID 失败:', error && error.message);
+  }
+  return '';
+}
+
+async function executeAttendanceStatsInExtension(config = {}) {
+  const staffId = (await readStaffIdFromCookies()) || config.staffId || lastITalentStaffId || '';
+  if (staffId) lastITalentStaffId = staffId;
+  await logITalentAuthDiagnostics('扩展直调接口前', {
+    lookupTodayFirstCard: Boolean(config.lookupTodayFirstCard),
+    staffId
+  });
+  const result = await executeAttendanceStats({
+    ...config,
+    staffId,
+    runtime: 'extension'
+  });
+  // 接口成功后可能触发服务端 Set-Cookie 续签，再拍一次对比
+  await logITalentAuthDiagnostics(
+    result && !result.error ? '扩展直调成功后' : '扩展直调结束后',
+    {
+      lookupTodayFirstCard: Boolean(config.lookupTodayFirstCard),
+      resultError: result && result.error ? result.error : null,
+      resultMessage: result ? getResultFailureMessage(result) : ''
+    }
+  );
+  return result;
+}
+
+async function executeAttendanceStatsInTab(tab, config = {}) {
+  await isITalentLoggedOut(tab);
+  rememberITalentUrl(tab.url);
+  const merged = {
+    ...config,
+    staffId: config.staffId || lastITalentStaffId || ''
+  };
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: executeAttendanceStats,
+    args: [merged]
+  });
+  return results && results[0] ? results[0].result : null;
+}
+
+function isAuthFailureResult(result) {
+  if (!result) return false;
+  if (result.error === 'NOT_LOGGED_IN') return true;
+  const message = result.error === 'API_UNAVAILABLE'
+    ? (result.message || '')
+    : (typeof result.error === 'string' ? result.error : '');
+  return /\bHTTP (401|403|419|302)\b|缺少 biz_data|未登录|登录态/i.test(message);
 }
 
 // 隐藏状态
@@ -396,10 +714,10 @@ async function findITalentTabsForLookup() {
   const ordered = [];
   const seen = [];
   const push = tab => {
-    if (tab && tab.id && seen.indexOf(tab.id) < 0) {
-      seen.push(tab.id);
-      ordered.push(tab);
-    }
+    if (!tab || !tab.id || seen.indexOf(tab.id) >= 0) return;
+    if (!isAllowedITalentUrl(tab.url)) return;
+    seen.push(tab.id);
+    ordered.push(tab);
   };
 
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -461,6 +779,42 @@ async function isITalentLoggedOut(tab) {
 
 let todayFirstCardLoading = false;
 
+function applyTodayFirstCardResult(result) {
+  if (result && (result.error === 'NOT_LOGGED_IN' || isAuthFailureResult(result))) {
+    const reason = getResultFailureMessage(result);
+    setTodayFirstCardState('需登录', {
+      muted: true,
+      title: reason
+        ? `iTalent 登录态已失效：${reason}`
+        : 'iTalent 登录态已失效，登录后再刷新今日首卡'
+    });
+    return true;
+  }
+  if (!result || result.error) {
+    setTodayFirstCardState('暂不可用', {
+      muted: true,
+      title: result && result.error
+        ? `读取失败：${result.message || result.error}`
+        : '今日首卡读取失败'
+    });
+    return true;
+  }
+
+  if (result.firstCardInfo) {
+    applyFirstCardInfo(result.firstCardInfo, result.firstCard);
+  } else if (result.firstCard && result.firstCard !== '--') {
+    setTodayFirstCardState(formatFirstCardTime(result.firstCard), {
+      title: `今日原始首卡时间：${result.firstCard}`
+    });
+  } else {
+    setTodayFirstCardState('暂无记录', {
+      muted: true,
+      title: '暂无今日打卡记录'
+    });
+  }
+  return true;
+}
+
 async function loadTodayFirstCard() {
   if (todayFirstCardLoading) return;
   todayFirstCardLoading = true;
@@ -472,50 +826,47 @@ async function loadTodayFirstCard() {
   });
 
   try {
+    // 优先：扩展上下文直调接口（不依赖已打开的 iTalent 标签页）
+    let result = null;
+    try {
+      result = await executeAttendanceStatsInExtension({ lookupTodayFirstCard: true });
+      if (result && !result.error) {
+        applyTodayFirstCardResult(result);
+        return;
+      }
+      if (isAuthFailureResult(result)) {
+        await logITalentAuthDiagnostics('今日首卡判定未登录', {
+          apiError: getResultFailureMessage(result) || result.error
+        });
+        applyTodayFirstCardResult(result);
+        return;
+      }
+    } catch (error) {
+      console.log('[今日首卡] 扩展直调失败，尝试页面注入:', error && error.message);
+      await logITalentAuthDiagnostics('今日首卡扩展直调异常', {
+        exception: error && error.message ? error.message : String(error)
+      });
+    }
+
+    // 回退：已打开的 iTalent 页面注入（兼容页面筛选 / 旧环境）
     const tab = await findITalentTabForLookup();
     if (!tab) {
-      setTodayFirstCardState('需打开 iTalent', {
-        muted: true,
-        title: '需要打开任意 iTalent 页面以读取登录态'
-      });
+      if (result && result.error) {
+        applyTodayFirstCardResult(result);
+      } else {
+        setTodayFirstCardState('需登录', {
+          muted: true,
+          title: '未读到可用登录态，请先打开 iTalent 登录'
+        });
+      }
       return;
     }
 
-    await isITalentLoggedOut(tab);
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: executeAttendanceStats,
-      args: [{ lookupTodayFirstCard: true, staffId: lastITalentStaffId }]
+    result = await executeAttendanceStatsInTab(tab, {
+      lookupTodayFirstCard: true,
+      staffId: lastITalentStaffId
     });
-
-    const result = results && results[0] && results[0].result;
-    if (result && result.error === 'NOT_LOGGED_IN') {
-      setTodayFirstCardState('需登录', {
-        muted: true,
-        title: '当前页面还没有 iTalent 登录态，登录后再刷新今日首卡'
-      });
-      return;
-    }
-    if (!result || result.error) {
-      setTodayFirstCardState('暂不可用', {
-        muted: true,
-        title: result && result.error ? `读取失败：${result.error}` : '今日首卡读取失败'
-      });
-      return;
-    }
-
-    if (result.firstCardInfo) {
-      applyFirstCardInfo(result.firstCardInfo, result.firstCard);
-    } else if (result.firstCard && result.firstCard !== '--') {
-      setTodayFirstCardState(formatFirstCardTime(result.firstCard), {
-        title: `今日原始首卡时间：${result.firstCard}`
-      });
-    } else {
-      setTodayFirstCardState('暂无记录', {
-        muted: true,
-        title: '暂无今日打卡记录'
-      });
-    }
+    applyTodayFirstCardResult(result);
   } catch (error) {
     console.error('读取今日首卡失败:', error);
     setTodayFirstCardState('暂不可用', {
@@ -595,44 +946,28 @@ async function runStatistics(options = {}) {
   });
 
   try {
-    // 查找可用的 iTalent 标签页：优先当前标签页，否则取任意已打开的 iTalent 页面
-    const tab = await findITalentTabForLookup();
-
-    // 检查是否存在可用的 iTalent 页面
-    if (!tab) {
-      showITalentRequiredStatus();
-      if (auto) {
-        setTodayFirstCardState('需打开 iTalent', {
+    const applyStatsResult = result => {
+      if (!result) {
+        showStatus('统计失败，未返回结果', 'error');
+        setTodayFirstCardState('暂不可用', {
           muted: true,
-          title: '需要打开任意 iTalent 页面以自动统计'
-        });
-      }
-      return;
-    }
-
-    await isITalentLoggedOut(tab);
-    rememberITalentUrl(tab.url);
-
-    // 注入并执行脚本
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: executeAttendanceStats,
-      args: [config]
-    });
-
-    if (results && results[0] && results[0].result) {
-      const result = results[0].result;
-
-      if (result.error === 'NOT_LOGGED_IN') {
-        showITalentLoginStatus();
-        setTodayFirstCardState('需登录', {
-          muted: true,
-          title: '当前页面还没有 iTalent 登录态，登录后再开始统计'
+          title: '统计脚本未返回结果'
         });
         return;
       }
 
-      // 检查是否有缺失列错误
+      if (result.error === 'NOT_LOGGED_IN' || isAuthFailureResult(result)) {
+        const reason = getResultFailureMessage(result);
+        showITalentLoginStatus(reason);
+        setTodayFirstCardState('需登录', {
+          muted: true,
+          title: reason
+            ? `iTalent 登录态已失效：${reason}`
+            : 'iTalent 登录态已失效，登录后再开始统计'
+        });
+        return;
+      }
+
       if (result.error === 'MISSING_COLUMNS') {
         const missingCols = result.missing.join('、');
         showStatus(`请在 iTalent 表格中显示以下列：${missingCols}`, 'error');
@@ -640,7 +975,10 @@ async function runStatistics(options = {}) {
           muted: true,
           title: `统计失败：缺少列 ${missingCols}`
         });
-      } else if (result.error === 'DATE_FILTER_FAILED') {
+        return;
+      }
+
+      if (result.error === 'DATE_FILTER_FAILED') {
         showStatus(result.message || '自动设置考勤日期失败，请关闭“自动选择本月”后手动选择日期', 'error');
         setTodayFirstCardState('暂不可用', {
           muted: true,
@@ -649,26 +987,88 @@ async function runStatistics(options = {}) {
         if (result.debug) {
           console.log('自动设置考勤日期失败诊断:', result.debug);
         }
-      } else {
-        lastResult = result;
-        displayResult(lastResult);
-        updateTodayFirstCardFromResult(result);
+        return;
       }
-    } else {
-      showStatus('统计失败，请确保在出勤页面', 'error');
-      setTodayFirstCardState('暂不可用', {
-        muted: true,
-        title: '统计脚本未返回结果'
+
+      if (result.error) {
+        showStatus(`错误: ${result.message || result.error}`, 'error');
+        setTodayFirstCardState('暂不可用', {
+          muted: true,
+          title: `统计失败：${result.message || result.error}`
+        });
+        return;
+      }
+
+      lastResult = result;
+      displayResult(lastResult);
+      updateTodayFirstCardFromResult(result);
+    };
+
+    // 优先：扩展上下文直调考勤接口（关闭 iTalent 标签页也可统计）
+    let result = null;
+    try {
+      result = await executeAttendanceStatsInExtension(config);
+      if (result && !result.error) {
+        applyStatsResult(result);
+        return;
+      }
+      if (isAuthFailureResult(result)) {
+        const message = getResultFailureMessage(result);
+        await logITalentAuthDiagnostics('统计判定未登录', {
+          apiError: message || result.error
+        });
+        applyStatsResult(result.error === 'NOT_LOGGED_IN'
+          ? result
+          : { error: 'NOT_LOGGED_IN', message });
+        return;
+      }
+      if (result && result.error) {
+        await logITalentAuthDiagnostics('统计扩展直调未成功', {
+          apiError: getResultFailureMessage(result) || result.error,
+          resultError: result.error
+        });
+      }
+    } catch (error) {
+      console.log('[统计] 扩展直调失败，尝试页面注入:', error && error.message);
+      await logITalentAuthDiagnostics('统计扩展直调异常', {
+        exception: error && error.message ? error.message : String(error)
       });
     }
 
+    // 回退：注入已打开的 iTalent 页面（未勾选“仅统计当月”或接口不完整时）
+    const tab = await findITalentTabForLookup();
+    if (!tab) {
+      if (result && result.error) {
+        applyStatsResult(result);
+      } else {
+        showITalentLoginStatus();
+        setTodayFirstCardState('需登录', {
+          muted: true,
+          title: '未读到可用登录态，请先打开 iTalent 登录'
+        });
+      }
+      return;
+    }
+
+    result = await executeAttendanceStatsInTab(tab, config);
+    applyStatsResult(result);
   } catch (error) {
     console.error('统计错误:', error);
-    showStatus(`错误: ${error.message}`, 'error');
-    setTodayFirstCardState('暂不可用', {
-      muted: true,
-      title: `统计失败：${error.message || String(error)}`
-    });
+    const message = error && error.message ? error.message : String(error);
+    const inaccessiblePage = /Cannot access a chrome:\/\/ URL|cannot be scripted|cannot access contents of url|extensions gallery/i.test(message);
+    if (inaccessiblePage) {
+      showITalentLoginStatus();
+      setTodayFirstCardState('需登录', {
+        muted: true,
+        title: '当前页无法注入，请先保证 iTalent 登录态可用'
+      });
+    } else {
+      showStatus(`错误: ${message}`, 'error');
+      setTodayFirstCardState('暂不可用', {
+        muted: true,
+        title: `统计失败：${message}`
+      });
+    }
   } finally {
     // 恢复按钮状态
     statisticsLoading = false;
@@ -1005,6 +1405,7 @@ async function executeAttendanceStats(config) {
   const AUTO_CURRENT_MONTH = config.autoCurrentMonth !== false;
   const INCLUDE_TODAY = config.includeToday === true;
   const TODAY_LOOKUP_ONLY = config.lookupTodayFirstCard === true;
+  const RUNTIME_EXTENSION = config.runtime === 'extension';
   const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
 
   function roundHours(value) {
@@ -1623,6 +2024,8 @@ async function executeAttendanceStats(config) {
       const todayRecord = apiResult.records.find(record => record.date === date) || null;
 
       if (!todayRecord && !apiResult.reachable) {
+        const apiMessage = apiResult.error || '接口不可用';
+        const authRejected = /\bHTTP (401|403|419|302)\b|缺少 biz_data/i.test(apiMessage);
         return {
           mode: 'todayFirstCard',
           date,
@@ -1630,7 +2033,8 @@ async function executeAttendanceStats(config) {
           lastCard: '--',
           source: 'api',
           reachable: false,
-          error: `接口不可用：${apiResult.error}`
+          error: authRejected ? 'NOT_LOGGED_IN' : `接口不可用：${apiMessage}`,
+          message: apiMessage
         };
       }
 
@@ -2077,7 +2481,8 @@ async function executeAttendanceStats(config) {
       const apiResult = await fetchAttendanceRecordsFromApi(apiTargetRange);
       apiDebug = apiResult.debug;
 
-      if (apiResult.records.length > 0 && apiResult.total <= apiResult.records.length) {
+      // total <= received 视为完整（含本月暂无记录：total=0）
+      if (apiResult.total <= apiResult.records.length) {
         apiResult.records.forEach(r => allRecordsMap.set(r.date, r));
         dataSource = 'api';
       } else if (apiResult.records.length === 0) {
@@ -2104,7 +2509,7 @@ async function executeAttendanceStats(config) {
     if (pageRange && (pageRange.startDate !== apiTargetRange.startDate || pageRange.endDate !== apiTargetRange.endDate)) {
       try {
         const retryResult = await fetchAttendanceRecordsFromApi(pageRange);
-        if (retryResult.records.length > 0 && retryResult.total <= retryResult.records.length) {
+        if (retryResult.total <= retryResult.records.length) {
           retryResult.records.forEach(r => allRecordsMap.set(r.date, r));
           dataSource = 'api';
           apiTargetRange = pageRange;
@@ -2130,6 +2535,17 @@ async function executeAttendanceStats(config) {
   }
 
   if (dataSource !== 'api') {
+    // 扩展上下文没有页面 DOM，接口失败时直接返回，由外层决定是否回退到标签页注入
+    if (RUNTIME_EXTENSION) {
+      const message = apiError || '接口未返回完整考勤数据';
+      const rejected = /\bHTTP (401|403|419|302)\b/.test(message) || message === '接口响应缺少 biz_data';
+      return {
+        error: rejected ? 'NOT_LOGGED_IN' : 'API_UNAVAILABLE',
+        message,
+        debug: { apiError, apiDebug, runtime: 'extension' }
+      };
+    }
+
     if (AUTO_CURRENT_MONTH) {
       const applied = await applyCurrentMonthFilter(currentMonthRange);
       if (!applied.ok) {
