@@ -852,6 +852,178 @@
       border-radius: 3px;
     }
 
+    /* ========== 在线更新徽标 ========== */
+    .update-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      max-width: 100%;
+      text-align: left;
+      line-height: 1.4;
+      word-break: break-word;
+      border: none;
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--primary-gradient);
+      box-shadow: 0 2px 8px rgb(102 126 234 / 0.35);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+      animation: updatePulse 2.2s ease-in-out infinite;
+    }
+
+    .update-badge:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.05);
+      box-shadow: 0 4px 12px rgb(102 126 234 / 0.45);
+    }
+
+    .update-badge:active { transform: translateY(0); }
+
+    .update-badge:focus-visible {
+      outline: 2px solid var(--primary-dark);
+      outline-offset: 3px;
+    }
+
+    .update-badge:disabled {
+      opacity: 0.75;
+      cursor: default;
+      animation: none;
+    }
+
+    .update-badge .update-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #fde047;
+      box-shadow: 0 0 0 2px rgb(253 224 71 / 0.35);
+      flex: none;
+      transform: translateY(1px);
+    }
+
+    .update-badge.is-idle .update-dot { display: none; }
+
+    .update-badge.is-idle {
+      background: transparent;
+      color: var(--text-muted);
+      box-shadow: none;
+      animation: none;
+      font-weight: 400;
+      font-size: 11px;
+      padding: 0;
+      border-radius: 0;
+    }
+
+    .update-badge.is-idle:hover {
+      color: var(--primary-color);
+      text-decoration: underline;
+      transform: none;
+      box-shadow: none;
+      filter: none;
+    }
+
+    .update-badge #updateLinkText {
+      overflow-wrap: anywhere;
+    }
+
+    .update-badge.hidden { display: none; }
+
+    @keyframes updatePulse {
+      0%, 100% { box-shadow: 0 2px 8px rgb(102 126 234 / 0.35); }
+      50% { box-shadow: 0 2px 14px rgb(102 126 234 / 0.65); }
+    }
+
+    .update-bar {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 0 16px 12px;
+    }
+
+    .update-progress {
+      width: 180px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(102, 126, 234, 0.18);
+      overflow: hidden;
+    }
+
+    .update-progress.hidden { display: none; }
+
+    .update-progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--primary-gradient);
+      transition: width 0.15s ease;
+    }
+
+    .update-bar.hidden { display: none; }
+    /* ========== 全局更新遮罩 ========== */
+    .update-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(17, 24, 39, 0.42);
+    }
+
+    .update-overlay-card {
+      width: min(280px, 100%);
+      padding: 20px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      background: var(--bg-card);
+      box-shadow: var(--shadow-lg);
+      text-align: center;
+    }
+
+    .update-overlay-title {
+      margin: 0;
+      color: var(--text-primary);
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .update-overlay-status {
+      margin: 8px 0 14px;
+      color: var(--text-secondary);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .update-overlay-progress {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .update-overlay .update-progress {
+      width: 100%;
+    }
+
+    .update-overlay-percent {
+      color: var(--primary-dark);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .update-overlay-note {
+      margin: 14px 0 0;
+      color: var(--text-muted);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
     /* ========== 更新日志弹窗 ========== */
     .modal-overlay {
       position: fixed;
@@ -1373,9 +1545,24 @@
   <div class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></div>
 
   <div class="footer">
-    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button> · <button type="button" class="footer-link hidden" id="updateLink">检查更新</button>
+    <div class="update-bar" id="updateBar">
+      <button type="button" class="update-badge is-idle hidden" id="updateLink"><span class="update-dot"></span><span id="updateLinkText">检查更新</span></button>
+      <div class="update-progress hidden" id="updateProgress"><div class="update-progress-fill" id="updateProgressFill"></div></div>
+    </div>
+    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button>
   </div>
 
+  <div class="update-overlay hidden" id="updateOverlay" role="alertdialog" aria-modal="true" aria-labelledby="updateOverlayTitle" aria-describedby="updateOverlayStatus updateOverlayNote">
+    <div class="update-overlay-card">
+      <h2 class="update-overlay-title" id="updateOverlayTitle">正在更新扩展</h2>
+      <p class="update-overlay-status" id="updateOverlayStatus" role="status" aria-live="polite">正在准备更新…</p>
+      <div class="update-overlay-progress">
+        <div class="update-progress" id="updateOverlayProgress" role="progressbar" aria-label="更新进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="update-progress-fill" id="updateOverlayProgressFill"></div></div>
+        <span class="update-overlay-percent" id="updateOverlayPercent">0%</span>
+      </div>
+      <p class="update-overlay-note" id="updateOverlayNote">请保持扩展窗口打开，更新完成后会自动重新加载。</p>
+    </div>
+  </div>
   <div class="modal-overlay hidden" id="changelogModal" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
     <div class="modal">
       <div class="modal-header">
@@ -1401,6 +1588,7 @@
 
   <script src="vendor/fflate.js"></script>
 
+  <script src="src/changelog.js"></script>
   <script src="src/updater.js"></script>
   <script src="src/popup.js"></script>
 </body>

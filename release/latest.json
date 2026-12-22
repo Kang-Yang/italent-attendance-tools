@@ -1,7 +1,7 @@
 ﻿{
     "version":  "1.0.12",
     "packageUrl":  "release/italent-attendance-tools-v1.0.12.zip",
-    "sha256":  "d71c0362b097c7f9cfc81e315d177d749117db76abfa600dfc92cbd7551e269b",
+    "sha256":  "d7f3131aca7dd832ffdab1a818f67def3e2d9d30a9afd55f80db60ea080b4cd1",
     "notes":  [
                   "登录判断只看页面 cookie 里有没有 `key-\u003c数字\u003e=true`，不再要求同步标记",
                   "登录态统一以考勤接口能否返回数据为准，不再用页面 cookie 的 `key-\u003cid\u003e=true/false` 判定登录与否（cookie 只用于取员工 ID）",

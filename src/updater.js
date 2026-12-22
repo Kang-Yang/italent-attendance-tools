@@ -11,7 +11,16 @@
   const HANDLE_STORE = 'dir-handle';
   const HANDLE_KEY = 'extension-dir';
 
+  function effectiveMirrors() {
+    const override = global.__ITALENT_UPDATER_TEST__;
+    if (override && typeof override.baseUrl === 'string' && override.baseUrl) {
+      return [override.baseUrl.replace(/\/+$/, '')];
+    }
+    return MIRRORS;
+  }
+
   function mirrorUrl(host, path) {
+    if (/^https?:\/\//i.test(host)) return `${host}/${path}`;
     return `https://${host}/gh/${REPO_OWNER}/${REPO_NAME}@${BRANCH}/${path}`;
   }
 
@@ -33,9 +42,33 @@
       : '0.0.0';
   }
 
-  async function fetchFromMirrors(path, asArrayBuffer) {
+  async function readResponseBuffer(response, onProgress) {
+    if (!onProgress || !response.body || typeof response.body.getReader !== 'function') {
+      return response.arrayBuffer();
+    }
+    const total = Number(response.headers.get('content-length')) || 0;
+    const reader = response.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      onProgress(total ? Math.min(100, Math.round((received / total) * 100)) : -1, received, total);
+    }
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return merged.buffer;
+  }
+
+  async function fetchFromMirrors(path, asArrayBuffer, onProgress) {
     const errors = [];
-    for (const host of MIRRORS) {
+    for (const host of effectiveMirrors()) {
       const url = mirrorUrl(host, path);
       try {
         const response = await fetch(url, { cache: 'no-store' });
@@ -43,7 +76,8 @@
           errors.push(`${host}: HTTP ${response.status}`);
           continue;
         }
-        return asArrayBuffer ? await response.arrayBuffer() : await response.json();
+        if (!asArrayBuffer) return await response.json();
+        return await readResponseBuffer(response, onProgress);
       } catch (error) {
         errors.push(`${host}: ${error.message || error}`);
       }
@@ -147,11 +181,30 @@
     }
   }
 
+  function isOurExtensionManifest(manifest) {
+    return Boolean(
+      manifest &&
+      manifest.manifest_version === 3 &&
+      manifest.name === 'iTalent 出勤统计' &&
+      manifest.author === 'Coast' &&
+      manifest.description === '统计 iTalent 系统出勤时长，支持打卡、公出、富余时间计算' &&
+      manifest.action && manifest.action.default_popup === 'popup.html' &&
+      manifest.action.default_icon && manifest.action.default_icon['16'] === 'icons/icon16.png' &&
+      manifest.action.default_icon['48'] === 'icons/icon48.png' &&
+      manifest.action.default_icon['128'] === 'icons/icon128.png'
+    );
+  }
+
   async function looksLikeExtensionDir(dir) {
     if (!(await fileExists(dir, 'manifest.json'))) return false;
-    const file = await (await dir.getFileHandle('manifest.json')).getFile();
-    const manifest = JSON.parse(await file.text());
-    return manifest && typeof manifest.name === 'string' && manifest.name.includes('iTalent');
+    let manifest;
+    try {
+      const file = await (await dir.getFileHandle('manifest.json')).getFile();
+      manifest = JSON.parse(await file.text());
+    } catch (error) {
+      return false;
+    }
+    return isOurExtensionManifest(manifest);
   }
 
   function normalizeZipPath(path) {
@@ -161,8 +214,10 @@
     return clean;
   }
 
-  async function writeZipEntries(dir, files) {
-    for (const [rawPath, bytes] of Object.entries(files)) {
+  async function writeZipEntries(dir, files, onProgress) {
+    const entries = Object.entries(files);
+    let done = 0;
+    for (const [rawPath, bytes] of entries) {
       const path = normalizeZipPath(rawPath);
       if (!path) continue;
       const parts = path.split('/');
@@ -175,12 +230,14 @@
       const writable = await handle.createWritable();
       await writable.write(bytes);
       await writable.close();
+      done += 1;
+      if (onProgress) onProgress(done, entries.length);
     }
   }
 
-  async function downloadPackage(manifest) {
+  async function downloadPackage(manifest, onProgress) {
     const path = manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`;
-    const buffer = await fetchFromMirrors(path, true);
+    const buffer = await fetchFromMirrors(path, true, onProgress);
     if (manifest.sha256) {
       const actual = await sha256Hex(buffer);
       if (actual !== String(manifest.sha256).toLowerCase()) {
@@ -201,17 +258,77 @@
     };
   }
 
-  async function applyUpdate(manifest) {
-    const buffer = await downloadPackage(manifest);
+  function reportProgress(onProgress, stage, payload) {
+    if (typeof onProgress !== 'function') return;
+    try { onProgress(Object.assign({ stage }, payload)); } catch (error) { /* 忽略回调异常 */ }
+  }
+
+  function countZipEntries(buffer) {
+    const view = new DataView(buffer);
+    const length = view.byteLength;
+    for (let i = length - 22; i >= 0; i -= 1) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        return view.getUint16(i + 10, true);
+      }
+    }
+    return 0;
+  }
+
+  function unzipWithProgress(buffer, onFile) {
+    const fflate = global.fflate;
+    const zipTotal = countZipEntries(buffer);
+    if (!fflate.Unzip || !fflate.UnzipInflate) {
+      const files = fflate.unzipSync(new Uint8Array(buffer));
+      const names = Object.keys(files);
+      names.forEach((name, index) => onFile(name, index + 1, names.length));
+      return files;
+    }
+    const files = {};
+    const unzipper = new fflate.Unzip();
+    unzipper.register(fflate.UnzipInflate);
+    unzipper.onfile = (file) => {
+      const chunks = [];
+      file.ondata = (err, data, final) => {
+        if (err) throw err;
+        chunks.push(data);
+        if (!final) return;
+        const totalBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        const merged = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.length;
+        }
+        files[file.name] = merged;
+        if (onFile) onFile(file.name, Object.keys(files).length, zipTotal || Object.keys(files).length);
+      };
+      file.start();
+    };
+    unzipper.push(new Uint8Array(buffer), true);
+    return files;
+  }
+
+  async function applyUpdate(manifest, onProgress) {
+    reportProgress(onProgress, 'download', { percent: 0 });
+    const buffer = await downloadPackage(manifest, (percent, received, total) => {
+      reportProgress(onProgress, 'download', { percent, received, total });
+    });
+    reportProgress(onProgress, 'download', { percent: 100 });
     if (!global.fflate || !global.fflate.unzipSync) {
       throw new Error('缺少解压组件，请使用手动更新');
     }
-    const files = global.fflate.unzipSync(new Uint8Array(buffer));
+    const files = unzipWithProgress(buffer, (name, done, total) => {
+      reportProgress(onProgress, 'unzip', { done, total: total || done, name });
+    });
+    reportProgress(onProgress, 'unzip', { done: Object.keys(files).length, total: Object.keys(files).length });
     const dir = await resolveDirectoryHandle({ prompt: true });
     if (!(await looksLikeExtensionDir(dir))) {
       throw new Error('所选目录不是 iTalent 出勤统计扩展目录，请重新选择');
     }
-    await writeZipEntries(dir, files);
+    await writeZipEntries(dir, files, (done, total) => {
+      reportProgress(onProgress, 'write', { done, total });
+    });
+    reportProgress(onProgress, 'done', { total: Object.keys(files).length });
     return { version: manifest.version, fileCount: Object.keys(files).length, directory: dir.name || '' };
   }
 

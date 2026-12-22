@@ -21,7 +21,7 @@ async function main() {
     _file(name) {
       return {
         async getFile() {
-          if (name === 'manifest.json') return { async text() { return JSON.stringify({ name: 'iTalent 出勤统计' }); } };
+          if (name === 'manifest.json') return { async text() { return JSON.stringify({ manifest_version: 3, name: 'iTalent 出勤统计', author: 'Coast', description: '统计 iTalent 系统出勤时长，支持打卡、公出、富余时间计算', action: { default_popup: 'popup.html', default_icon: { '16': 'icons/icon16.png', '48': 'icons/icon48.png', '128': 'icons/icon128.png' } } }); } };
           return { async text() { return ''; } };
         },
         async createWritable() {
@@ -79,6 +79,26 @@ async function main() {
     const summary = await api2.applyUpdate(latest);
     if (summary.version !== '9.9.9') throw new Error('applyUpdate 返回版本不对');
   console.log('PASS applyUpdate 解压并写回: ' + JSON.stringify(summary));
+
+  const otherDir = {
+    name: 'other-extension',
+    async queryPermission() { return 'granted'; },
+    async requestPermission() { return 'granted'; },
+    async getFileHandle(name) {
+      if (name === 'manifest.json') return { async getFile() { return { async text() { return JSON.stringify({ manifest_version: 3, name: '另一个 iTalent 统计', author: 'Other', description: 'other', action: { default_popup: 'popup.html', default_icon: { '16': 'icons/icon16.png', '48': 'icons/icon48.png', '128': 'icons/icon128.png' } } }); } }; } };
+      throw new Error('not found');
+    },
+    async getDirectoryHandle() { return this; }
+  };
+  const { api: api3, sandbox: sb3 } = loadUpdater({ fetch: fetchImpl, chrome: { runtime: { getManifest: () => ({ version: '1.0.11' }) } } });
+  sb3.showDirectoryPicker = async () => otherDir;
+  sb3.indexedDB = sb2.indexedDB;
+  let otherRejected = false;
+  try { await api3.applyUpdate(Object.assign({}, latest, { packageUrl: 'release/x.zip' }), null); }
+  catch (error) { otherRejected = /不是 iTalent/.test(error.message); }
+  if (!otherRejected) throw new Error('其他扩展目录没有被拒绝');
+  console.log('PASS 其他扩展目录被拒绝');
+
 }
 
 main().catch(e => { console.error('FAIL', e.message); process.exit(1); });

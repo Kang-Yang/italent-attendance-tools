@@ -149,6 +149,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (versionText && chrome.runtime && chrome.runtime.getManifest) {
       versionText.textContent = `v${chrome.runtime.getManifest().version}`;
     }
+    maybeShowChangelogAfterUpdate();
 
     const saved = await chrome.storage.local.get(['standardHours', 'earlyLeaveHours', 'autoCurrentMonth', 'includeToday', 'lastITalentUrl']);
     if (saved.standardHours !== undefined) standardHoursInput.value = saved.standardHours;
@@ -199,7 +200,22 @@ document.addEventListener('keydown', event => {
   }
 });
 
-async function openChangelogModal() {
+async function maybeShowChangelogAfterUpdate() {
+  if (!changelogModal || !changelogLink) return;
+  if (!chrome.storage || !chrome.storage.local || !chrome.runtime || !chrome.runtime.getManifest) return;
+  const version = chrome.runtime.getManifest().version;
+  const key = 'pendingChangelogVersion';
+  try {
+    const stored = (await chrome.storage.local.get(key))[key];
+    if (stored !== version) return;
+    await chrome.storage.local.remove(key);
+    await openChangelogModal(version);
+  } catch (error) {
+    console.warn('[更新日志] 自动展示失败:', error);
+  }
+}
+
+async function openChangelogModal(focusVersion = '') {
   if (!changelogModal) return;
 
   const changelogApi = window.ITALENT_ATTENDANCE_CHANGELOG;
@@ -226,6 +242,11 @@ async function openChangelogModal() {
       headingClass: 'release-version',
       listClass: 'release-items'
     });
+    if (focusVersion) {
+      const target = Array.from(releaseList.querySelectorAll('.release-version'))
+        .find(node => node.textContent.startsWith(`v${focusVersion}`));
+      if (target) target.scrollIntoView({ block: 'nearest' });
+    }
   } catch (error) {
     releaseList.textContent = error.message || '更新日志读取失败';
   }
@@ -1401,16 +1422,69 @@ copyBtn.addEventListener('click', () => {
 
 // ========== 注入到页面执行的统计函数 ==========
 // ========== 在线更新 ==========
-const UPDATE_STATE = { checking: false, applying: false, manifest: null, hasUpdate: false };
+const UPDATE_STATE = { checking: false, applying: false, manifest: null, hasUpdate: false, doneDismissTimer: null };
+const updateLinkText = document.getElementById('updateLinkText');
+const updateBar = document.getElementById('updateBar');
+const updateProgress = document.getElementById('updateProgress');
+const updateProgressFill = document.getElementById('updateProgressFill');
+const updateOverlay = document.getElementById('updateOverlay');
+const updateOverlayStatus = document.getElementById('updateOverlayStatus');
+const updateOverlayProgress = document.getElementById('updateOverlayProgress');
+const updateOverlayProgressFill = document.getElementById('updateOverlayProgressFill');
+const updateOverlayPercent = document.getElementById('updateOverlayPercent');
 
 function setUpdaterState() {
   if (!updateLink) return;
   updateLink.classList.remove('hidden');
   updateLink.disabled = false;
+  syncUpdateBar();
+}
+
+function syncUpdateBar() {
+  if (!updateBar || !updateLink) return;
+  updateBar.classList.toggle('hidden', updateLink.classList.contains('hidden'));
+}
+
+function showUpdateProgress(visible) {
+  if (!updateProgress) return;
+  updateProgress.classList.toggle('hidden', !visible);
+  if (!visible && updateProgressFill) updateProgressFill.style.width = '0%';
+}
+
+function setUpdateOverlayVisible(visible) {
+  if (!updateOverlay) return;
+  updateOverlay.classList.toggle('hidden', !visible);
+  updateOverlay.setAttribute('aria-hidden', String(!visible));
+  if (visible) setUpdateOverlayStatus('正在准备更新…');
+  else document.removeEventListener('keydown', consumeUpdateOverlayKey, true);
+}
+
+function consumeUpdateOverlayKey(event) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function setUpdateOverlayStatus(text) {
+  if (updateOverlayStatus) updateOverlayStatus.textContent = text;
+}
+
+function setUpdateProgressPercent(percent) {
+  if (!updateProgressFill) return;
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  updateProgressFill.style.width = clamped + '%';
+  if (updateOverlayProgress) updateOverlayProgress.setAttribute('aria-valuenow', String(clamped));
+  if (updateOverlayProgressFill) updateOverlayProgressFill.style.width = clamped + '%';
+  if (updateOverlayPercent) updateOverlayPercent.textContent = clamped + '%';
 }
 
 function setUpdateLinkText(text) {
-  if (updateLink) updateLink.textContent = text;
+  if (updateLinkText) updateLinkText.textContent = text;
+  else if (updateLink) updateLink.textContent = text;
+}
+
+function setUpdateBadgeMode(mode) {
+  if (!updateLink) return;
+  updateLink.classList.toggle('is-idle', mode !== 'prominent');
 }
 
 async function checkForUpdateOnOpen() {
@@ -1418,16 +1492,23 @@ async function checkForUpdateOnOpen() {
   const api = window.ITALENT_ATTENDANCE_UPDATER;
   if (!api) return;
   UPDATE_STATE.checking = true;
+  setUpdateBadgeMode('idle');
   setUpdateLinkText('检查更新中…');
   try {
     const result = await api.checkForUpdate();
     UPDATE_STATE.manifest = result.manifest;
     UPDATE_STATE.hasUpdate = result.hasUpdate;
-    setUpdateLinkText(result.hasUpdate ? `发现新版本 v${result.latest}` : '检查更新');
-    if (result.hasUpdate && !updateLink.dataset.notified) {
-      updateLink.dataset.notified = '1';
+    if (result.hasUpdate) {
+      setUpdateBadgeMode('prominent');
+      setUpdateLinkText(`发现新版本 v${result.latest}`);
+      updateLink.title = `点此更新到 v${result.latest}`;
+    } else {
+      setUpdateBadgeMode('idle');
+      setUpdateLinkText('检查更新');
+      updateLink.title = '';
     }
   } catch (error) {
+    setUpdateBadgeMode('idle');
     setUpdateLinkText('检查更新');
   } finally {
     UPDATE_STATE.checking = false;
@@ -1440,23 +1521,67 @@ async function runExtensionUpdate() {
   if (!api) return;
   UPDATE_STATE.applying = true;
   updateLink.disabled = true;
+  setUpdateOverlayVisible(true);
+  document.addEventListener('keydown', consumeUpdateOverlayKey, true);
   try {
     if (!UPDATE_STATE.manifest || !UPDATE_STATE.hasUpdate) {
+      setUpdateBadgeMode('idle');
       setUpdateLinkText('检查更新中…');
       const result = await api.checkForUpdate();
       UPDATE_STATE.manifest = result.manifest;
       UPDATE_STATE.hasUpdate = result.hasUpdate;
       if (!result.hasUpdate) {
         setUpdateLinkText(`已是最新 v${result.current}`);
+        setUpdateBadgeMode('idle');
+        updateLink.disabled = true;
+        setTimeout(() => { if (updateLink && !UPDATE_STATE.applying) updateLink.disabled = false; }, 700);
         return;
       }
+      setUpdateBadgeMode('prominent');
     }
+    setUpdateOverlayStatus('正在下载更新包…');
     setUpdateLinkText('正在下载更新包…');
-    const summary = await api.applyUpdate(UPDATE_STATE.manifest);
-    setUpdateLinkText(`已写入 v${summary.version}，正在重新加载…`);
-    setTimeout(() => api.reloadExtension(), 600);
+    showUpdateProgress(true);
+    setUpdateProgressPercent(0);
+    const summary = await api.applyUpdate(UPDATE_STATE.manifest, (progress) => {
+      if (!progress) return;
+      if (progress.stage === 'download') {
+        if (typeof progress.percent === 'number' && progress.percent >= 0) {
+          setUpdateProgressPercent(progress.percent);
+          setUpdateOverlayStatus(`正在下载更新包 ${progress.percent}%`);
+          setUpdateLinkText(`正在下载更新包 ${progress.percent}%`);
+        } else {
+          setUpdateOverlayStatus('正在下载更新包…');
+          setUpdateLinkText('正在下载更新包…');
+        }
+      } else if (progress.stage === 'unzip') {
+        const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+        setUpdateProgressPercent(pct);
+        setUpdateOverlayStatus(`正在解压 ${progress.done}/${progress.total}`);
+        setUpdateLinkText(`正在解压 ${progress.done}/${progress.total}`);
+      } else if (progress.stage === 'write') {
+        const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+        setUpdateProgressPercent(pct);
+        setUpdateOverlayStatus(`正在写入文件 ${progress.done}/${progress.total}`);
+        setUpdateLinkText(`正在写入文件 ${progress.done}/${progress.total}`);
+      }
+    });
+    setUpdateOverlayStatus(`已更新至 v${summary.version}，正在重新加载…`);
+    setUpdateLinkText(`已更新至 v${summary.version}，正在重新加载…`);
+    updateLink.title = `已更新至 v${summary.version}`;
+    try {
+      if (chrome.storage && chrome.storage.local) {
+        await chrome.storage.local.set({ pendingChangelogVersion: summary.version });
+      }
+    } catch (error) {
+      console.warn('[更新] 记录更新版本失败:', error);
+    }
+    UPDATE_STATE.doneDismissTimer = setTimeout(() => api.reloadExtension(), 1800);
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
+    setUpdateBadgeMode('prominent');
+    showUpdateProgress(false);
+    setUpdateOverlayVisible(false);
     setUpdateLinkText('更新失败，点此重试');
     updateLink.title = message;
     updateLink.disabled = false;
