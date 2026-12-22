@@ -1373,7 +1373,7 @@
   <div class="copy-feedback" id="copyFeedback" role="status" aria-live="polite"></div>
 
   <div class="footer">
-    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button>
+    Made with ❤️ by <a href="#">Coast</a> · <span id="versionText">v--</span> · <button type="button" class="footer-link" id="changelogLink">更新日志</button> · <button type="button" class="footer-link hidden" id="updateLink">检查更新</button>
   </div>
 
   <div class="modal-overlay hidden" id="changelogModal" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
@@ -1399,7 +1399,9 @@
     </div>
   </div>
 
-  <script src="src/changelog.js"></script>
+  <script src="vendor/fflate.js"></script>
+
+  <script src="src/updater.js"></script>
   <script src="src/popup.js"></script>
 </body>
 </html>

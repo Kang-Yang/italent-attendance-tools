@@ -25,6 +25,7 @@ const releaseList = document.getElementById('releaseList');
 const closeChangelogBtn = document.getElementById('closeChangelogBtn');
 const closeChangelogAction = document.getElementById('closeChangelogAction');
 const openFullChangelogBtn = document.getElementById('openFullChangelogBtn');
+const updateLink = document.getElementById('updateLink');
 const startBtnContent = startBtn.innerHTML;
 
 // 结果显示元素
@@ -1399,6 +1400,78 @@ copyBtn.addEventListener('click', () => {
 });
 
 // ========== 注入到页面执行的统计函数 ==========
+// ========== 在线更新 ==========
+const UPDATE_STATE = { checking: false, applying: false, manifest: null, hasUpdate: false };
+
+function setUpdaterState() {
+  if (!updateLink) return;
+  updateLink.classList.remove('hidden');
+  updateLink.disabled = false;
+}
+
+function setUpdateLinkText(text) {
+  if (updateLink) updateLink.textContent = text;
+}
+
+async function checkForUpdateOnOpen() {
+  if (!updateLink || UPDATE_STATE.checking || UPDATE_STATE.applying) return;
+  const api = window.ITALENT_ATTENDANCE_UPDATER;
+  if (!api) return;
+  UPDATE_STATE.checking = true;
+  setUpdateLinkText('检查更新中…');
+  try {
+    const result = await api.checkForUpdate();
+    UPDATE_STATE.manifest = result.manifest;
+    UPDATE_STATE.hasUpdate = result.hasUpdate;
+    setUpdateLinkText(result.hasUpdate ? `发现新版本 v${result.latest}` : '检查更新');
+    if (result.hasUpdate && !updateLink.dataset.notified) {
+      updateLink.dataset.notified = '1';
+    }
+  } catch (error) {
+    setUpdateLinkText('检查更新');
+  } finally {
+    UPDATE_STATE.checking = false;
+  }
+}
+
+async function runExtensionUpdate() {
+  if (!updateLink || UPDATE_STATE.applying) return;
+  const api = window.ITALENT_ATTENDANCE_UPDATER;
+  if (!api) return;
+  UPDATE_STATE.applying = true;
+  updateLink.disabled = true;
+  try {
+    if (!UPDATE_STATE.manifest || !UPDATE_STATE.hasUpdate) {
+      setUpdateLinkText('检查更新中…');
+      const result = await api.checkForUpdate();
+      UPDATE_STATE.manifest = result.manifest;
+      UPDATE_STATE.hasUpdate = result.hasUpdate;
+      if (!result.hasUpdate) {
+        setUpdateLinkText(`已是最新 v${result.current}`);
+        return;
+      }
+    }
+    setUpdateLinkText('正在下载更新包…');
+    const summary = await api.applyUpdate(UPDATE_STATE.manifest);
+    setUpdateLinkText(`已写入 v${summary.version}，正在重新加载…`);
+    setTimeout(() => api.reloadExtension(), 600);
+  } catch (error) {
+    const message = error && error.message ? error.message : String(error);
+    setUpdateLinkText('更新失败，点此重试');
+    updateLink.title = message;
+    updateLink.disabled = false;
+    console.warn('[更新]', message);
+  } finally {
+    UPDATE_STATE.applying = false;
+  }
+}
+
+if (updateLink) {
+  setUpdaterState();
+  updateLink.addEventListener('click', runExtensionUpdate);
+  checkForUpdateOnOpen();
+}
+
 async function executeAttendanceStats(config) {
   const STANDARD_HOURS = config.standardHours || 9;
   const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
