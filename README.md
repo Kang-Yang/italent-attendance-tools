@@ -16,6 +16,7 @@
 - 🕘 **今日首卡** - 打开扩展后自动读取今天的首卡时间，已通过的公出/出差早于原始首卡时以更早的公出/出差开始时间为准
 - 🔐 **登录态复用** - 使用浏览器中已保存的 iTalent cookie 直调接口；会话失效时提示重新登录
 - 🌙 **深色模式** - 跟随系统自动切换明暗主题
+- 🔄 **在线更新** - 打开扩展时自动检查版本；点击顶栏提示可下载、解压并更新，无需手动解压安装包
 
 ## 📦 安装方法
 
@@ -57,9 +58,26 @@
 dist/italent-attendance-tools-v版本号.zip
 ```
 
-发送给同事时，将这个 zip 发给对方；对方解压后，在 Chrome 或 Edge 的扩展管理页面选择解压后的目录加载即可。
+命令同时生成 `dist/latest.json`，把安装包同步到 `release/` 并生成该目录下的 `latest.json`，写入安装包 SHA-256 和更新日志首节内容。打包文件夹仅复制扩展所需文件，不包含脚本、文档或测试目录；`release/` 内非当前版本的 zip 会被清理。
 
-## 🚀 使用方法
+发送给同事时，可将 zip 解压后加载，或跟随下方流程使用在线更新。
+
+### 版本与发布
+
+- `develop` 用于开发与测试；验证通过后合并到 `master`。
+- 每个正式版本同步更新 `manifest.json` 和 `CHANGELOG.md`，运行 `package.cmd` 生成该版本安装包及 `release/latest.json`，验证后合并发布。版本清单取更新日志的第一节，打包前先补齐该版本日志。
+- 发布顺序：合并到 `master` → 创建并推送 `v版本号` 标签（如 `v1.0.13`）→ 创建同名 GitHub Release 并附上安装包。日常提交不打 tag，同一版本修复须递增版本号。新增 `release/` 文件后，合并前确认相关 CDN 路径已可访问。
+- 扩展默认从 `master` 上的 `release/latest.json` 读取版本和安装包路径，经 jsDelivr 的 3 个镜像依次尝试，**不读取 GitHub Releases API，也不依赖 tag**。只有 `latest.json` 的版本高于当前版本才提示更新；打 tag 本身不会上线新版本。
+
+### 在线更新与手动回退
+
+1. 打开扩展时会自动检查更新。顶栏按钮空闲时为图标样式，有新版时展开显示「发现新版本 v…」，也可手动点击图标检查。
+2. 点击升级后，按钮会下载 zip，校验清单 SHA-256，在内存中解压并写回安装目录；更新期间按钮禁用并显示遮罩及阶段进度。
+3. 首次升级需要选择**实际加载的那个扩展目录**（含本扩展 `manifest.json` 的解压目录，不是 zip 文件或浏览器下载目录）。扩展会校验目录标识并保存目录句柄；后续在浏览器仍授予读写权限时直接复用，不保证自动定位。
+4. 只替换安装包内文件，**不删除旧目录的额外文件**。写入完成后自动重载，下次打开扩展会弹出本次版本的更新日志。若提示目录不匹配、权限失效或更新失败，按提示重试；不支持目录选择器的浏览器需手动加载 zip。
+
+本地验证用 `dist/local-update-test/extension` 作为旧版安装目录，更新源为 `dist/local-update-test/feed`。脚本仅修改沙箱，不影响 `release/` 中的正式安装包。文末列出运行方式。
+
 
 1. **登录 iTalent 系统（首次或登录过期后）**
    - 在浏览器中打开 iTalent 并完成登录
@@ -97,7 +115,7 @@ dist/italent-attendance-tools-v版本号.zip
 
 ## 🔑 登录与 Cookie
 
-- 扩展通过 `cookies` 权限读取 `*.italent.cn` 下的登录相关 cookie（如 `key-<员工ID>`、`Tita_PC`、`ssn_Tita_PC`）
+- 扩展通过 `cookies` 权限读取 `*.italent.cn` 下的登录相关 cookie（如 `key-<数字>`、`Tita_PC`、`ssn_Tita_PC`）
 - 统计请求在扩展弹窗上下文中发出，由浏览器自动携带会话 cookie，不依赖页面 `document.cookie`
 - 会话 cookie 可能存在短时过期与访问后续签；扩展以考勤接口是否可用为准判断登录态
 - 登录失效时会提示打开 iTalent 登录页；登录成功后无需一直挂着出勤页
@@ -122,9 +140,9 @@ dist/italent-attendance-tools-v版本号.zip
 
 > 若有公司特有的节假日或调休安排，可修改 `src/popup.js` 中的内置表（见常见问题），内置数据始终生效并作为兜底。
 
-## 🔧 支持的分页模式
+## 🔧 回退到页面采集时的分页模式
 
-扩展自动适配以下分页设置：
+以下仅针对回退到出勤页面采集的场景，接口直调不依赖这些分页设置：
 
 | 分页模式 | 数据加载方式 | 支持状态 |
 |----------|--------------|----------|
@@ -132,6 +150,10 @@ dist/italent-attendance-tools-v版本号.zip
 | 30条/页 | 自动翻页 | ✅ |
 | 60条/页 | 虚拟滚动 | ✅ |
 | 100条/页 | 虚拟滚动 | ✅ |
+
+### Q: 怎样检查更新，失败时怎么办？
+
+A: 打开安装好的未打包扩展后自动检查；顶栏图标也可手动检查，发现新版时会展开为文字按钮。点击升级后，更新失败可再点顶栏重试。需要回退时，下载旧版安装包并解压到另一个目录，在扩展管理页重新加载；若之前直接覆盖原目录，旧版安装包不包含当前清单，因此仍需先手动取得对应旧版 zip。
 
 ## ❓ 常见问题
 
@@ -165,15 +187,21 @@ italent-attendance-tools/
 ├── popup.html         # 弹出界面
 ├── changelog.html     # 扩展内更新日志页面
 ├── CHANGELOG.md       # 更新日志
-├── scripts/           # 工具脚本
-│   ├── package.ps1                 # 生成扩展 zip 包
-│   ├── test_tab_lookup.js          # 标签页候选与注入保护测试
-│   ├── test_public_out_fallback.js # 公出/登录判定等用例
-│   └── inspect-italent-cookies.js  # 页面控制台 cookie 排查脚本
+├── scripts/           # 打包、测试和本地更新模拟脚本（不打包进扩展）
+│   ├── package.ps1                   # 生成扩展 zip 包及更新清单
+│   ├── test_tab_lookup.js            # 标签页候选与注入保护测试
+│   ├── test_public_out_fallback.js   # 公出/登录判定等用例
+│   ├── test_updater.js               # 版本比较与哈希校验测试
+│   ├── test_updater_flow.js          # zip 解压、写入和校验流程测试
+│   ├── dev_local_update.ps1          # 本地升级模拟入口
+│   └── dev_local_update_*.js         # 沙箱准备、清单生成、服务与测试地址注入
 ├── src/               # 扩展脚本
 │   ├── changelog.js   # 更新日志读取和渲染
 │   ├── changelog-page.js # 完整更新日志页面逻辑
-│   └── popup.js       # 交互逻辑 + 统计核心
+│   ├── popup.js       # 交互逻辑 + 统计核心
+│   └── updater.js     # 检查版本、下载校验、解压、目录授权与写回
+├── vendor/            # 内置解压组件 fflate 及许可
+├── release/           # 正式安装包和更新清单
 └── icons/             # 扩展图标
     ├── icon16.png
     ├── icon48.png
@@ -191,8 +219,30 @@ italent-attendance-tools/
 
 ## 📝 更新日志
 
-在扩展页脚点击「更新日志」可查看所有版本记录；弹窗和完整更新日志页面均读取 [CHANGELOG.md](CHANGELOG.md)。
+在扩展页脚点击「更新日志」可查看所有版本记录，并可打开完整更新日志页；在线更新后首次重新打开扩展会自动展示当前版本日志。弹窗和完整页均读取 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
 **Coast** · 当前版本见 `manifest.json`
+
+## 🧪 测试与本地更新模拟
+
+在项目根目录执行现有回归测试（需要 Node.js）：
+
+```powershell
+node scripts/test_updater.js
+node scripts/test_updater_flow.js
+node scripts/test_public_out_fallback.js
+node scripts/test_tab_lookup.js
+```
+
+使用未打包扩展（Chrome，需支持目录选择）验证在线升级，先在沙箱安装目录加载旧版：
+
+```powershell
+.\scripts\dev_local_update.ps1
+```
+
+- 脚本把当前源码复制至 `dist/local-update-test/extension` 并将沙箱版本号降一个补丁版本；`dist/local-update-test/feed` 提供当前版本的安装包及测试清单，**不改正式 `release/` 文件**。
+- Chrome 加载 `/extension` 沙箱目录，打开弹窗；顶栏发现新版提示后点击，并选择该沙箱目录。该操作不用于已加载的正式扩展。重载后检查版本号，并确认重新打开可见本次日志。
+- 端口默认 `8123`，可传 `-Port 端口`；加 `-NoServer` 只生成沙箱，服务需另开终端启动 `node scripts/dev_local_update_server.js`（同时用 `PORT` 环境变量传相同端口）。
+- 若沙箱已保存旧目录授权，先确认指向沙箱；失败时查看弹窗控制台。`dist/` 是本地测试产物，不提交。
