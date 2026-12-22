@@ -1,14 +1,14 @@
-﻿{
-    "version":  "1.0.13",
-    "packageUrl":  "release/italent-attendance-tools-v1.0.13.zip",
-    "sha256":  "b96feee5571bacbd4827736f4d8bc4f630281a00e35649f77bf7fcecad758dac",
-    "notes":  [
-                  "支持依据版本清单在线检查、下载和校验更新包，内置解压并写回安装目录",
-                  "更新顶栏提示与进度浮层，修复更新后的排版及关闭日志弹窗时的焦点状态"
-              ],
-    "sources":  [
-                    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
-                    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
-                    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip"
-                ]
+{
+  "version": "1.0.13",
+  "packageUrl": "release/italent-attendance-tools-v1.0.13.zip",
+  "sha256": "dee3cd8e542ccd2e8f483cd790b0e1129cd26d1e01252d44c520e3d4352b5ebb",
+  "notes": [
+    "支持依据版本清单在线检查、下载和校验更新包，内置解压并写回安装目录",
+    "更新顶栏提示与进度浮层，修复更新后的排版及关闭日志弹窗时的焦点状态"
+  ],
+  "sources": [
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip"
+  ]
 }
