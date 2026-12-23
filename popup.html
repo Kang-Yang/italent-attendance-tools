@@ -284,9 +284,9 @@
       gap: 8px;
       margin-bottom: 14px;
       padding: 0 6px 0 12px;
-      border: 1px solid #dbeafe;
+      border: 1px solid #e5e7eb;
       border-radius: 8px;
-      background: #eef2ff;
+      background: #fff;
     }
 
     .today-first-card-label {
@@ -324,24 +324,37 @@
 
     .today-leave-time {
       display: flex;
-      align-items: baseline;
-      gap: 6px;
+      align-items: center;
+      gap: 5px;
       margin-left: auto;
       flex: 0 0 auto;
       white-space: nowrap;
+      padding: 3px 10px;
+      border: 1px solid #ddd6fe;
+      border-radius: 999px;
+      background: #ede9fe;
     }
 
     .today-leave-time-label {
-      color: #4f46e5;
-      font-size: 12px;
-      font-weight: 600;
+      color: #6d28d9;
+      font-size: 11px;
+      font-weight: 500;
     }
 
     .today-leave-time-value {
-      color: #3730a3;
+      color: #4c1d95;
       font-size: 13px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
+    }
+
+    .today-leave-time.is-muted {
+      background: #f1f5f9;
+      border-color: #e2e8f0;
+    }
+
+    .today-leave-time.is-muted .today-leave-time-label {
+      color: #94a3b8;
     }
 
     .today-leave-time.is-muted .today-leave-time-value {
@@ -1388,12 +1401,22 @@
         color: #c7d2fe;
       }
 
+      .today-leave-time {
+        background: rgba(99, 102, 241, 0.25);
+        border-color: rgba(129, 140, 248, 0.5);
+      }
+
       .today-leave-time-label {
-        color: #a5b4fc;
+        color: #c7d2fe;
       }
 
       .today-leave-time-value {
         color: #e0e7ff;
+      }
+
+      .today-leave-time.is-muted {
+        background: rgba(51, 65, 85, 0.5);
+        border-color: #334155;
       }
 
       .today-leave-time.is-muted .today-leave-time-value {
