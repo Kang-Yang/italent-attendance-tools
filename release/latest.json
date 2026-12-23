@@ -1,14 +1,15 @@
-{
-  "version": "1.0.13",
-  "packageUrl": "release/italent-attendance-tools-v1.0.13.zip",
-  "sha256": "dee3cd8e542ccd2e8f483cd790b0e1129cd26d1e01252d44c520e3d4352b5ebb",
-  "notes": [
-    "支持依据版本清单在线检查、下载和校验更新包，内置解压并写回安装目录",
-    "更新顶栏提示与进度浮层，修复更新后的排版及关闭日志弹窗时的焦点状态"
-  ],
-  "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.13.zip"
-  ]
+﻿{
+    "version":  "1.0.14",
+    "packageUrl":  "release/italent-attendance-tools-v1.0.14.zip",
+    "sha256":  "c816c192b40779a64da3d018558e919f683594df222be989a385e0535791df26",
+    "notes":  [
+                  "修复在线更新包目录结构导致的更新不生效：兼容扁平与带顶层目录的 zip，统一写回扩展根目录",
+                  "更新流程加固：校验清单版本/SHA-256/更新包路径、校验包内 manifest、限制解压大小与文件数、写入失败回滚",
+                  "修复节假日残缺缓存长期占用与统计进行中纠偏被丢弃的问题，每日明细动态内容做 HTML 转义"
+              ],
+    "sources":  [
+                    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip",
+                    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip",
+                    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip"
+                ]
 }
