@@ -281,13 +281,12 @@
       display: flex;
       min-height: 40px;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
+      gap: 8px;
       margin-bottom: 14px;
-      padding: 0 8px 0 12px;
-      border: 1px solid #dbeafe;
+      padding: 0 6px 0 12px;
+      border: 1px solid #e5e7eb;
       border-radius: 8px;
-      background: #eef2ff;
+      background: #fff;
     }
 
     .today-first-card-label {
@@ -308,18 +307,47 @@
 
     .today-first-card-value {
       color: #3730a3;
-      font-size: 14px;
-      font-weight: 700;
+      font-size: 13px;
+      font-weight: 600;
       font-variant-numeric: tabular-nums;
       letter-spacing: 0.01em;
       white-space: nowrap;
     }
 
-    .today-first-card-main {
+    .today-first-card-left {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
+      flex: 0 0 auto;
+      min-width: 0;
     }
+
+    .today-leave-time {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-left: auto;
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding: 3px 10px;
+      border: 1px solid #ddd6fe;
+      border-radius: 999px;
+      background: #ede9fe;
+    }
+
+    .today-leave-time-label {
+      color: #6d28d9;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .today-leave-time-value {
+      color: #4c1d95;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
 
     .today-first-card-refresh {
       width: 26px;
@@ -333,6 +361,7 @@
       align-items: center;
       justify-content: center;
       flex: 0 0 auto;
+      margin-left: 2px;
       transition: background 0.15s ease, color 0.15s ease;
     }
 
@@ -1359,6 +1388,20 @@
         color: #c7d2fe;
       }
 
+      .today-leave-time {
+        background: rgba(99, 102, 241, 0.25);
+        border-color: rgba(129, 140, 248, 0.5);
+      }
+
+      .today-leave-time-label {
+        color: #c7d2fe;
+      }
+
+      .today-leave-time-value {
+        color: #e0e7ff;
+      }
+
+
       .today-first-card-refresh {
         color: #a5b4fc;
       }
@@ -1475,20 +1518,24 @@
       </div>
 
       <div class="today-first-card" id="todayFirstCard" title="今日首卡时间">
-        <span class="today-first-card-label">
-          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5.25 3.15 1-1.64-4.25-2.53V7z"/>
-          </svg>
-          今日首卡
-        </span>
-        <span class="today-first-card-main">
-          <span class="today-first-card-value" id="todayFirstCardValue" role="status" aria-live="polite">读取中...</span>
-          <button type="button" class="today-first-card-refresh" id="todayFirstCardRefresh" aria-label="刷新今日首卡" title="刷新今日首卡">
+        <span class="today-first-card-left">
+          <span class="today-first-card-label">
             <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+              <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5.25 3.15 1-1.64-4.25-2.53V7z"/>
             </svg>
-          </button>
+            今日首卡
+          </span>
+          <span class="today-first-card-value" id="todayFirstCardValue" role="status" aria-live="polite">读取中...</span>
         </span>
+        <span class="today-leave-time" id="todayLeaveTime" title="按今日首卡 + 当日标准工时推算">
+          <span class="today-leave-time-label">最早下班</span>
+          <span class="today-leave-time-value" id="todayLeaveTimeValue" role="status" aria-live="polite">--</span>
+        </span>
+        <button type="button" class="today-first-card-refresh" id="todayFirstCardRefresh" aria-label="刷新今日首卡" title="刷新今日首卡">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+          </svg>
+        </button>
       </div>
 
       <h2 class="setting-section-title">参数设置</h2>

@@ -11,6 +11,8 @@ const settingsCard = document.getElementById('settingsCard');
 const todayFirstCardEl = document.getElementById('todayFirstCard');
 const todayFirstCardValueEl = document.getElementById('todayFirstCardValue');
 const todayFirstCardRefreshBtn = document.getElementById('todayFirstCardRefresh');
+const todayLeaveTimeEl = document.getElementById('todayLeaveTime');
+const todayLeaveTimeValueEl = document.getElementById('todayLeaveTimeValue');
 const standardHoursInput = document.getElementById('standardHours');
 const earlyLeaveHoursInput = document.getElementById('earlyLeaveHours');
 const autoCurrentMonthCheckbox = document.getElementById('autoCurrentMonth');
@@ -705,8 +707,8 @@ function probeITalentCookies(loginPrefix, separator) {
 
 function formatFirstCardTime(value) {
   const text = String(value || '').trim();
-  const timeMatch = text.match(/\d{2}:\d{2}:\d{2}/);
-  return timeMatch ? timeMatch[0] : text || '--';
+  const timeMatch = text.match(/(\d{1,2}):(\d{2})(?::\d{2})?/);
+  return timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : text || '--';
 }
 
 function setTodayFirstCardState(value, options = {}) {
@@ -720,6 +722,55 @@ function setTodayFirstCardState(value, options = {}) {
   if (todayFirstCardRefreshBtn) {
     todayFirstCardRefreshBtn.disabled = loading;
   }
+  if (loading) {
+    setTodayLeaveTimeState('--', { muted: true, title: '正在读取今日首卡…' });
+  }
+}
+
+// 解析 "HH:MM[:SS]" 为分钟数，失败返回 null
+function parseClockMinutes(value) {
+  const match = String(value || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+// 由今日首卡 + 当日标准工时推算最早下班时间（不抵扣净富余）
+function computeEarliestLeaveTime(firstCardText, standardHours) {
+  const startMinutes = parseClockMinutes(firstCardText);
+  if (startMinutes === null || !(standardHours > 0)) return null;
+
+  let minutes = Math.round(startMinutes + standardHours * 60);
+  if (minutes >= 24 * 60) minutes = 24 * 60 - 1;
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function setTodayLeaveTimeState(value, options = {}) {
+  if (!todayLeaveTimeEl || !todayLeaveTimeValueEl) return;
+  const { muted = false, title = '最早下班时间' } = options;
+  todayLeaveTimeValueEl.textContent = value || '--';
+  todayLeaveTimeEl.title = title;
+  todayLeaveTimeEl.classList.toggle('is-muted', muted);
+}
+
+// 根据统计结果/首卡结果刷新「最早下班」：需要今日标准工时
+function updateTodayLeaveTime(result, firstCardText) {
+  if (!todayLeaveTimeEl) return;
+  const standardHours = result && result.todayStandardHours !== undefined
+    ? Number(result.todayStandardHours)
+    : NaN;
+  if (!(standardHours > 0)) {
+    setTodayLeaveTimeState('--', { muted: true, title: '今日为休息日或未取到今日标准工时' });
+    return;
+  }
+  const leave = computeEarliestLeaveTime(firstCardText, standardHours);
+  if (!leave) {
+    setTodayLeaveTimeState('--', { muted: true, title: '暂无今日首卡，无法推算最早下班' });
+    return;
+  }
+  setTodayLeaveTimeState(leave, { title: `最早下班 ${leave}（按今日标准工时 ${standardHours} 小时）` });
 }
 
 // 应用首卡信息：公出/出差早于原始首卡时，以更早的公出/出差开始时间为准
@@ -732,15 +783,16 @@ function applyFirstCardInfo(info, rawValue) {
     return;
   }
 
+  const displayText = formatFirstCardTime(info.text);
   if (info.source && info.source !== '原始首卡' && info.reference) {
     const rawPart = info.rawText ? `，原始首卡 ${info.rawText}` : '';
-    setTodayFirstCardState(info.text, {
-      title: `今日首卡：${info.text}（${info.source} ${info.reference}${rawPart}）`
+    setTodayFirstCardState(displayText, {
+      title: `今日首卡：${displayText}（${info.source} ${info.reference}${rawPart}）`
     });
     return;
   }
 
-  setTodayFirstCardState(info.text, {
+  setTodayFirstCardState(displayText, {
     title: `今日原始首卡时间：${rawValue || info.text}`
   });
 }
@@ -824,6 +876,7 @@ function applyTodayFirstCardResult(result) {
         ? `iTalent 登录态已失效：${reason}`
         : 'iTalent 登录态已失效，登录后再刷新今日首卡'
     });
+    setTodayLeaveTimeState('--', { muted: true, title: 'iTalent 登录态已失效，暂无法推算最早下班' });
     return true;
   }
   if (!result || result.error) {
@@ -833,6 +886,7 @@ function applyTodayFirstCardResult(result) {
         ? `读取失败：${result.message || result.error}`
         : '今日首卡读取失败'
     });
+    setTodayLeaveTimeState('--', { muted: true, title: '今日首卡读取失败，暂无法推算最早下班' });
     return true;
   }
 
@@ -848,6 +902,10 @@ function applyTodayFirstCardResult(result) {
       title: '暂无今日打卡记录'
     });
   }
+  const firstCardText = result.firstCardInfo && result.firstCardInfo.text && result.firstCardInfo.text !== '--'
+    ? result.firstCardInfo.text
+    : (result.firstCard && result.firstCard !== '--' ? formatFirstCardTime(result.firstCard) : '');
+  updateTodayLeaveTime(result, firstCardText);
   return true;
 }
 
@@ -894,6 +952,7 @@ async function loadTodayFirstCard() {
           muted: true,
           title: '未读到可用登录态，请先打开 iTalent 登录'
         });
+        setTodayLeaveTimeState('--', { muted: true, title: '未读到可用登录态，暂无法推算最早下班' });
       }
       return;
     }
@@ -909,6 +968,7 @@ async function loadTodayFirstCard() {
       muted: true,
       title: `读取失败：${error.message || String(error)}`
     });
+    setTodayLeaveTimeState('--', { muted: true, title: '今日首卡读取失败，暂无法推算最早下班' });
   } finally {
     todayFirstCardLoading = false;
   }
@@ -928,6 +988,7 @@ function updateTodayFirstCardFromResult(result) {
       muted: true,
       title: '今天不在当前统计范围内'
     });
+    setTodayLeaveTimeState('--', { muted: true, title: '今天不在当前统计范围内' });
     return;
   }
 
@@ -943,6 +1004,10 @@ function updateTodayFirstCardFromResult(result) {
       title: '暂无今日打卡记录'
     });
   }
+  const firstCardText = result.todayFirstCardInfo && result.todayFirstCardInfo.text && result.todayFirstCardInfo.text !== '--'
+    ? result.todayFirstCardInfo.text
+    : (result.todayFirstCard && result.todayFirstCard !== '--' ? formatFirstCardTime(result.todayFirstCard) : '');
+  updateTodayLeaveTime(result, firstCardText);
 }
 
 let statisticsLoading = false;
@@ -1086,6 +1151,7 @@ async function runStatistics(options = {}) {
           muted: true,
           title: '未读到可用登录态，请先打开 iTalent 登录'
         });
+        setTodayLeaveTimeState('--', { muted: true, title: '未读到可用登录态，暂无法推算最早下班' });
       }
       return;
     }
@@ -2313,6 +2379,7 @@ async function executeAttendanceStats(config) {
           todayRecord && todayRecord.businessTripTime
         ),
         lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
+        todayStandardHours: getDailyStandardHours(date),
         source: 'api',
         reachable: apiResult.reachable,
         debug: apiResult.debug
@@ -2995,6 +3062,7 @@ async function executeAttendanceStats(config) {
     todayLastCard: todayInTargetRange
       ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
       : null,
+    todayStandardHours: todayInTargetRange ? getDailyStandardHours(todayDate) : null,
     config: {
       standardHoursPerDay: STANDARD_HOURS,
       holidayEveStandardHours: HOLIDAY_EVE_STANDARD,
