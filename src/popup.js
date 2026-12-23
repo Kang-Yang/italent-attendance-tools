@@ -707,8 +707,8 @@ function probeITalentCookies(loginPrefix, separator) {
 
 function formatFirstCardTime(value) {
   const text = String(value || '').trim();
-  const timeMatch = text.match(/\d{2}:\d{2}:\d{2}/);
-  return timeMatch ? timeMatch[0] : text || '--';
+  const timeMatch = text.match(/(\d{1,2}):(\d{2})(?::\d{2})?/);
+  return timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : text || '--';
 }
 
 function setTodayFirstCardState(value, options = {}) {
@@ -783,15 +783,16 @@ function applyFirstCardInfo(info, rawValue) {
     return;
   }
 
+  const displayText = formatFirstCardTime(info.text);
   if (info.source && info.source !== '原始首卡' && info.reference) {
     const rawPart = info.rawText ? `，原始首卡 ${info.rawText}` : '';
-    setTodayFirstCardState(info.text, {
-      title: `今日首卡：${info.text}（${info.source} ${info.reference}${rawPart}）`
+    setTodayFirstCardState(displayText, {
+      title: `今日首卡：${displayText}（${info.source} ${info.reference}${rawPart}）`
     });
     return;
   }
 
-  setTodayFirstCardState(info.text, {
+  setTodayFirstCardState(displayText, {
     title: `今日原始首卡时间：${rawValue || info.text}`
   });
 }
