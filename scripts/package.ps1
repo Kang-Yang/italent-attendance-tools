@@ -6,7 +6,7 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | Convert
 $version = $manifest.version
 
 $distDir = Join-Path $repoRoot 'dist'
-$stagingDir = Join-Path $distDir "italent-attendance-tools"
+$stagingDir = Join-Path $distDir '_package'
 $zipName = "italent-attendance-tools-v$version.zip"
 $zipPath = Join-Path $distDir $zipName
 $releaseDir = Join-Path $repoRoot 'release'
@@ -38,7 +38,7 @@ foreach ($relativePath in $includePaths) {
 }
 
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
-Compress-Archive -Path $stagingDir -DestinationPath $zipPath -Force
+Compress-Archive -Path (Join-Path $stagingDir '*') -DestinationPath $zipPath -Force
 Remove-Item -LiteralPath $stagingDir -Recurse -Force
 
 # 更新发布目录：latest.json 指向 jsDelivr 多镜像，zip 同步到 release/
