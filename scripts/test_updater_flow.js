@@ -209,16 +209,22 @@ function makeFetch(zip, latest, options = {}) {
         });
       });
     }
-    if (options.failHost && url.includes(options.failHost)) {
+    const failHosts = options.failHosts || (options.failHost ? [options.failHost] : []);
+    if (failHosts.some(host => url.includes(host))) {
       return Promise.reject(new Error('模拟网络错误'));
     }
     if (url.endsWith('latest.json')) {
-      return Promise.resolve({ ok: true, status: 200, async json() { return latest; } });
+      const host = new URL(url).host;
+      const data = options.latestByHost && options.latestByHost[host] ? options.latestByHost[host] : latest;
+      return Promise.resolve({ ok: true, status: 200, async json() { return data; } });
     }
+    const zipHost = new URL(url).host;
+    const badZipHosts = options.badZipHosts || [];
+    const payload = badZipHosts.includes(zipHost) ? buildStoredZip({ 'stale.txt': bytesOf('stale') }) : zip;
     return Promise.resolve({
       ok: true,
       status: 200,
-      async arrayBuffer() { return arrayBufferOf(zip); },
+      async arrayBuffer() { return arrayBufferOf(payload); },
       async json() { throw new Error('不应把 zip 当 json 解析'); }
     });
   };
@@ -261,6 +267,39 @@ async function main() {
   const timeoutResult = await apiTimeout.fetchLatest();
   const timeoutHosts = timeoutFetch.calls.map(url => new URL(url).host);
   assert(timeoutResult.version === '9.9.9' && timeoutHosts[1] === 'fastly.jsdelivr.net', '超时镜像回退到 fastly');
+
+  // 单个镜像缓存旧版本时，应取到其他镜像返回的更高版本
+  const laggingFetch = makeFetch(flatZip, latestFlat, {
+    latestByHost: { 'cdn.jsdelivr.net': Object.assign({}, latestFlat, { version: '9.0.0' }) }
+  });
+  const { api: apiLagging } = loadUpdater({ fetch: laggingFetch });
+  const laggingResult = await apiLagging.fetchLatest();
+  const laggingHosts = laggingFetch.calls.map(url => new URL(url).host);
+  assert(laggingResult.version === '9.9.9', 'CDN 缓存旧版本时仍取到更高版本 9.9.9');
+  assert(laggingHosts.includes('raw.githubusercontent.com'), '镜像列表包含 raw.githubusercontent.com 兜底');
+  const rawUrl = laggingFetch.calls.find(url => url.includes('raw.githubusercontent.com'));
+  assert(rawUrl === 'https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/latest.json', 'raw 镜像 URL 形态正确: ' + rawUrl);
+
+  // 三个 jsDelivr 镜像全部不可用时，仍可通过 raw 兜底取到清单
+  const rawOnlyFetch = makeFetch(flatZip, latestFlat, {
+    failHosts: ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net']
+  });
+  const { api: apiRawOnly } = loadUpdater({ fetch: rawOnlyFetch });
+  const rawOnlyResult = await apiRawOnly.fetchLatest();
+  assert(rawOnlyResult.version === '9.9.9', 'jsDelivr 全部失败时 raw 兜底取到 9.9.9');
+
+  // 某个镜像缓存了旧字节导致 SHA-256 不匹配时，继续尝试下一个镜像
+  const staleZipFetch = makeFetch(flatZip, latestFlat, { badZipHosts: ['cdn.jsdelivr.net'] });
+  const staleZipFs = createFakeFS({
+    files: { 'manifest.json': JSON.stringify(extensionManifest('1.0.11')) }
+  });
+  const { api: apiStaleZip, sandbox: sbStaleZip } = loadUpdater({ fetch: staleZipFetch });
+  sbStaleZip.indexedDB = createFakeIndexedDB();
+  sbStaleZip.showDirectoryPicker = async () => staleZipFs.root;
+  await apiStaleZip.applyUpdate(latestFlat);
+  assert(staleZipFs.root.files.get('manifest.json').toString().includes('9.9.9'), '镜像 zip 校验失败后换下一个镜像成功');
+  const staleZipHosts = staleZipFetch.calls.map(url => new URL(url).host);
+  assert(staleZipHosts.filter(host => host === 'cdn.jsdelivr.net').length === 1, '坏镜像只尝试一次');
 
   // 带顶层目录的 ZIP 应剥离后写回扩展根目录
   const nestedFs = createFakeFS({

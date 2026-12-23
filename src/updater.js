@@ -6,11 +6,13 @@
   const REPO_OWNER = 'Kang-Yang';
   const REPO_NAME = 'italent-attendance-tools';
   const BRANCH = 'master';
-  const MIRRORS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net'];
+  const MIRRORS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'raw.githubusercontent.com'];
   const HANDLE_DB = 'italent-attendance-updater';
   const HANDLE_STORE = 'dir-handle';
   const HANDLE_KEY = 'extension-dir';
   const FETCH_TIMEOUT_MS = 30000;
+  // 检查更新时，首个镜像返回后再多等一会收集其他镜像的版本，避免个别节点慢/挂起拖住整次检查
+  const LATEST_GRACE_MS = 4000;
   const MAX_PACKAGE_BYTES = 25 * 1024 * 1024;
   const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
   const MAX_ZIP_ENTRIES = 2000;
@@ -25,6 +27,9 @@
 
   function mirrorUrl(host, path) {
     if (/^https?:\/\//i.test(host)) return `${host}/${path}`;
+    if (host === 'raw.githubusercontent.com') {
+      return `https://${host}/${REPO_OWNER}/${REPO_NAME}/${BRANCH}/${path}`;
+    }
     return `https://${host}/gh/${REPO_OWNER}/${REPO_NAME}@${BRANCH}/${path}`;
   }
 
@@ -89,9 +94,10 @@
     return merged.buffer;
   }
 
-  async function fetchFromMirrors(path, asArrayBuffer, onProgress) {
+  async function fetchAllMirrors(path, asArrayBuffer, onProgress) {
+    const mirrors = effectiveMirrors();
     const errors = [];
-    for (const host of effectiveMirrors()) {
+    const pending = mirrors.map(async host => {
       const url = mirrorUrl(host, path);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       let timer = null;
@@ -104,25 +110,72 @@
         const response = await fetch(url, options);
         if (!response.ok) {
           errors.push(`${host}: HTTP ${response.status}`);
-          continue;
+          return null;
         }
-        if (!asArrayBuffer) return await response.json();
-        return await readResponseBuffer(response, onProgress);
+        if (!asArrayBuffer) return { host, value: await response.json() };
+        return { host, value: await readResponseBuffer(response, onProgress) };
       } catch (error) {
         const reason = error && error.name === 'AbortError'
           ? '请求超时'
           : error && error.message ? error.message : error;
         errors.push(`${host}: ${reason}`);
+        return null;
       } finally {
         if (timer) clearTimeout(timer);
       }
+    });
+    const results = await collectMirrorResults(pending);
+    const found = results.filter(Boolean);
+    if (found.length === 0) {
+      throw new Error(`更新源不可用（${errors.join('；')}）`);
     }
-    throw new Error(`更新源不可用（${errors.join('；')}）`);
+    return found;
+  }
+
+  function collectMirrorResults(pending) {
+    return new Promise(resolve => {
+      const results = new Array(pending.length).fill(null);
+      let remaining = pending.length;
+      let graceTimer = null;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        graceTimer = null;
+        resolve(results);
+      };
+      pending.forEach((request, index) => {
+        request.then(value => { results[index] = value; }, () => { results[index] = null; }).then(() => {
+          remaining -= 1;
+          if (settled) return;
+          if (remaining === 0) {
+            finish();
+          } else if (!graceTimer && results.some(Boolean)) {
+            graceTimer = setTimeout(finish, LATEST_GRACE_MS);
+          }
+        });
+      });
+    });
   }
 
   async function fetchLatest() {
-    const manifest = await fetchFromMirrors('release/latest.json', false);
-    return validateManifest(manifest);
+    // 单个 CDN 节点可能缓存滞后，这里向全部镜像询问并取版本最高的一份清单
+    const found = await fetchAllMirrors('release/latest.json', false);
+    let best = null;
+    const invalid = [];
+    for (const item of found) {
+      try {
+        const manifest = validateManifest(item.value);
+        if (!best || compareVersions(manifest.version, best.version) > 0) best = manifest;
+      } catch (error) {
+        invalid.push(`${item.host}: ${error && error.message ? error.message : error}`);
+      }
+    }
+    if (!best) {
+      throw new Error(`版本清单无效（${invalid.join('；')}）`);
+    }
+    return best;
   }
 
   function normalizePackagePath(value) {
@@ -475,12 +528,41 @@
   async function downloadPackage(manifest, onProgress) {
     validateManifest(manifest);
     const path = normalizePackagePath(manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`);
-    const buffer = await fetchFromMirrors(path, true, onProgress);
-    const actual = await sha256Hex(buffer);
-    if (actual !== String(manifest.sha256).toLowerCase()) {
+    const expected = String(manifest.sha256).toLowerCase();
+    const errors = [];
+    for (const host of effectiveMirrors()) {
+      const url = mirrorUrl(host, path);
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer = null;
+      try {
+        if (controller) {
+          timer = setTimeout(() => controller.abort(), fetchTimeoutMs());
+        }
+        const options = { cache: 'no-store' };
+        if (controller) options.signal = controller.signal;
+        const response = await fetch(url, options);
+        if (!response.ok) {
+          errors.push(`${host}: HTTP ${response.status}`);
+          continue;
+        }
+        const buffer = await readResponseBuffer(response, onProgress);
+        const actual = await sha256Hex(buffer);
+        if (actual === expected) return buffer;
+        // 单个镜像可能缓存了旧字节，换下一个镜像再试
+        errors.push(`${host}: SHA-256 不匹配`);
+      } catch (error) {
+        const reason = error && error.name === 'AbortError'
+          ? '请求超时'
+          : error && error.message ? error.message : error;
+        errors.push(`${host}: ${reason}`);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (errors.length > 0 && errors.every(detail => /SHA-256 不匹配/.test(detail))) {
       throw new Error('更新包校验失败，已取消更新');
     }
-    return buffer;
+    throw new Error(`更新包下载失败（${errors.join('；')}）`);
   }
 
   async function checkForUpdate() {
