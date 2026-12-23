@@ -169,7 +169,7 @@ dist/italent-attendance-tools-v版本号.zip
 - `develop` 用于开发与测试；验证通过后合并到 `master`。
 - 每个正式版本同步更新 `manifest.json` 和 `CHANGELOG.md`，版本清单取更新日志的第一节，打包前先补齐该版本日志。日常提交不打 tag，同一版本修复须递增版本号。
 - `develop` 与 `master` 的推送以及 PR 会触发 CI：语法检查、4 个回归测试脚本、打包校验（版本一致）与已提交 `release/` 产物的自洽校验；`release` 目录的路径变化不触发 CI。
-- 发布由 GitHub Actions 完成：合并到 `master` 后创建并推送 `v版本号` 标签（如 `v1.0.14`），`Release` workflow 会校验 tag 与版本一致、跑测试、重新打包、把 `release/` 提交回 `master`、创建或更新同名 GitHub Release 并上传安装包、刷新 jsDelivr 缓存并等待 3 个 jsDelivr 镜像与 raw 兜底生效。`Wait for CDN` 只是发布后的信息性检查：jsDelivr purge 按 IP 限流，被限流时 `wait_for_cdn.js` 会停止重刷并只做轮询，超时只输出 WARN、不阻断 workflow（客户端会取多镜像中版本最高的一份，单个镜像滞后不影响升级）。在 Actions 页对 `Release` workflow 手动运行并填写 `v版本号` 也可重新发布或补发 Release。
+- 发布由 GitHub Actions 完成：合并到 `master` 后创建并推送 `v版本号` 标签（如 `v1.0.14`），`Release` workflow 会校验 tag 与版本一致、跑测试、重新打包、把 `release/` 提交回 `master`、创建或更新同名 GitHub Release 并上传安装包、刷新 jsDelivr 缓存并等待 3 个 jsDelivr 镜像与 raw 兜底生效。`Wait for CDN` 只是发布后的信息性检查：只在 workflow 开头对 `release/latest.json` 和当次 zip 各刷新一次 jsDelivr 缓存，之后 `wait_for_cdn.js` 只做轮询、不再补刷（jsDelivr purge 按 IP 限流，反复补刷会被限流）；超时只输出 WARN、不阻断 workflow（客户端会取多镜像中版本最高的一份，单个镜像滞后不影响升级）。在 Actions 页对 `Release` workflow 手动运行并填写 `v版本号` 也可重新发布或补发 Release。
 - 扩展从 `master` 上的 `release/latest.json` 读取版本和安装包路径，**同时询问 3 个 jsDelivr 镜像和 `raw.githubusercontent.com` 兜底，取版本最高的一份清单**（单个 CDN 节点缓存滞后约 12 小时，不能只看第一个返回的镜像）；下载安装包时按「jsDelivr 3 个镜像 → raw」依次回退，**不读取 GitHub Releases API，也不依赖 tag**。只有 `latest.json` 的版本高于当前版本才提示更新；打 tag 本身不会上线新版本。
 
 ### 在线更新与手动回退

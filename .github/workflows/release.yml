@@ -93,7 +93,7 @@ jobs:
           for path in "release/latest.json" "release/italent-attendance-tools-v${VERSION}.zip"; do
             echo "purging ${path}"
             if ! curl -fsS "https://purge.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/${path}"; then
-              echo "purge 失败：${path}（后续 Wait for CDN 会重试）" >&2
+              echo "purge 失败：${path}（不阻断发布，缓存会自然过期，客户端会取多镜像中版本最高的一份）" >&2
             fi
           done
 
