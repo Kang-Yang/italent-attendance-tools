@@ -49,13 +49,30 @@ async function purge(path) {
     const response = await fetch(PURGE_PREFIX + path);
     if (!response.ok) {
       console.error('purge ' + path + ' 失败: HTTP ' + response.status);
-      return false;
+      return { ok: false, throttled: false };
     }
-    console.log('purge ' + path + ' 已触发');
-    return true;
+    const text = await response.text();
+    let throttled = false;
+    let resetSeconds = 0;
+    try {
+      const body = JSON.parse(text);
+      const entries = Object.values((body && body.paths) || {});
+      for (const entry of entries) {
+        if (entry && entry.throttled) {
+          throttled = true;
+          resetSeconds = Math.max(resetSeconds, Number(entry.throttlingReset) || 0);
+        }
+      }
+    } catch (error) { /* 响应不是预期 JSON 时按未限流处理 */ }
+    if (throttled) {
+      console.error('purge ' + path + ' 被限流，约 ' + Math.ceil(resetSeconds / 60) + ' 分钟后才可再刷新，停止重试');
+    } else {
+      console.log('purge ' + path + ' 已触发');
+    }
+    return { ok: true, throttled };
   } catch (error) {
     console.error('purge ' + path + ' 失败: ' + error.message);
-    return false;
+    return { ok: false, throttled: false };
   }
 }
 
@@ -77,12 +94,19 @@ async function main() {
   let attempt = 0;
   let needPurge = false;
   let needZipPurge = false;
+  let purgeThrottled = false;
   for (;;) {
     attempt += 1;
     // 上一轮发现 jsDelivr 仍是旧版/旧 zip：先补刷再查，避免白等一个轮询间隔
-    if (attempt > 1) {
-      if (needPurge) await purge('release/latest.json');
-      if (needZipPurge) await purge('release/' + zipName);
+    if (attempt > 1 && !purgeThrottled) {
+      if (needPurge) {
+        const result = await purge('release/latest.json');
+        if (result.throttled) purgeThrottled = true;
+      }
+      if (needZipPurge && !purgeThrottled) {
+        const result = await purge('release/' + zipName);
+        if (result.throttled) purgeThrottled = true;
+      }
       needPurge = false;
       needZipPurge = false;
     }
@@ -119,6 +143,11 @@ async function main() {
     if (staleMirrors.length > 0) needPurge = true;
     const zipFailed = results.slice(0, MIRRORS.length).some(result => !result.ok && result.detail.startsWith('zip:'));
     if (zipFailed) needZipPurge = true;
+    if (purgeThrottled) {
+      // purge 被限流时 CDN 只能等缓存自然过期，缩短等待间隔减少无意义请求
+      await new Promise(resolve => setTimeout(resolve, options.intervalSeconds * 1000));
+      continue;
+    }
 
     await new Promise(resolve => setTimeout(resolve, options.intervalSeconds * 1000));
   }
