@@ -1,15 +1,16 @@
-﻿{
-    "version":  "1.0.14",
-    "packageUrl":  "release/italent-attendance-tools-v1.0.14.zip",
-    "sha256":  "c816c192b40779a64da3d018558e919f683594df222be989a385e0535791df26",
-    "notes":  [
-                  "修复在线更新包目录结构导致的更新不生效：兼容扁平与带顶层目录的 zip，统一写回扩展根目录",
-                  "更新流程加固：校验清单版本/SHA-256/更新包路径、校验包内 manifest、限制解压大小与文件数、写入失败回滚",
-                  "修复节假日残缺缓存长期占用与统计进行中纠偏被丢弃的问题，每日明细动态内容做 HTML 转义"
-              ],
-    "sources":  [
-                    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip",
-                    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip",
-                    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.14.zip"
-                ]
+{
+  "version": "1.0.15",
+  "packageUrl": "release/italent-attendance-tools-v1.0.15.zip",
+  "sha256": "3ba5a22bb9ccc979a68a867ca4c0ece0db23600d731c2f792577256ebcc84680",
+  "notes": [
+    "修复 CDN 缓存滞后时“检测不到新版本”：同时向全部镜像询问版本清单并取最高版本，新增 `raw.githubusercontent.com` 兜底",
+    "下载安装包按镜像逐个校验 SHA-256，单个镜像返回旧字节时自动换下一个镜像",
+    "发布改为 GitHub Actions 自动打包校验并提交 `release/`，发布后轮询刷新 jsDelivr 缓存并等待各镜像生效"
+  ],
+  "sources": [
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.15.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.15.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.15.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.15.zip"
+  ]
 }
