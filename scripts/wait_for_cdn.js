@@ -6,7 +6,6 @@ const RAW_HOST = 'raw.githubusercontent.com';
 const REPO = 'gh/Kang-Yang/italent-attendance-tools@master';
 const RAW_PREFIX = 'https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/';
 const API_PREFIX = 'https://api.github.com/repos/Kang-Yang/italent-attendance-tools/contents/';
-const PURGE_PREFIX = 'https://purge.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/';
 
 function parseArgs(argv) {
   const options = { version: null, timeoutSeconds: 180, intervalSeconds: 5 };
@@ -44,38 +43,6 @@ async function fetchManifest(host) {
   return JSON.parse((await response.text()).replace(/^\uFEFF/, ''));
 }
 
-async function purge(path) {
-  try {
-    const response = await fetch(PURGE_PREFIX + path);
-    if (!response.ok) {
-      console.error('purge ' + path + ' 失败: HTTP ' + response.status);
-      return { ok: false, throttled: false };
-    }
-    const text = await response.text();
-    let throttled = false;
-    let resetSeconds = 0;
-    try {
-      const body = JSON.parse(text);
-      const entries = Object.values((body && body.paths) || {});
-      for (const entry of entries) {
-        if (entry && entry.throttled) {
-          throttled = true;
-          resetSeconds = Math.max(resetSeconds, Number(entry.throttlingReset) || 0);
-        }
-      }
-    } catch (error) { /* 响应不是预期 JSON 时按未限流处理 */ }
-    if (throttled) {
-      console.error('purge ' + path + ' 被限流，约 ' + Math.ceil(resetSeconds / 60) + ' 分钟后才可再刷新，停止重试');
-    } else {
-      console.log('purge ' + path + ' 已触发');
-    }
-    return { ok: true, throttled };
-  } catch (error) {
-    console.error('purge ' + path + ' 失败: ' + error.message);
-    return { ok: false, throttled: false };
-  }
-}
-
 async function checkHost(host, version, zipName) {
   try {
     const manifest = await fetchManifest(host);
@@ -92,27 +59,10 @@ async function main() {
   const deadline = Date.now() + options.timeoutSeconds * 1000;
   const zipName = 'italent-attendance-tools-v' + options.version + '.zip';
   let attempt = 0;
-  let needPurge = false;
-  let needZipPurge = false;
-  let purgeThrottled = false;
   for (;;) {
     attempt += 1;
-    // 上一轮发现 jsDelivr 仍是旧版/旧 zip：先补刷再查，避免白等一个轮询间隔
-    if (attempt > 1 && !purgeThrottled) {
-      if (needPurge) {
-        const result = await purge('release/latest.json');
-        if (result.throttled) purgeThrottled = true;
-      }
-      if (needZipPurge && !purgeThrottled) {
-        const result = await purge('release/' + zipName);
-        if (result.throttled) purgeThrottled = true;
-      }
-      needPurge = false;
-      needZipPurge = false;
-    }
     const hosts = MIRRORS.concat(RAW_HOST);
     const results = await Promise.all(hosts.map(host => checkHost(host, options.version, zipName)));
-    const staleMirrors = results.filter(result => !result.ok && MIRRORS.includes(result.host));
     const allOk = results.every(result => result.ok);
 
     if (allOk) {
@@ -138,16 +88,6 @@ async function main() {
     }
 
     console.log('waiting #' + attempt + ': ' + results.map(result => result.host + '=' + result.detail).join(', '));
-
-    // 单次 purge 可能仍被旧缓存命中，记录需要补刷的路径，下一轮开始前重试
-    if (staleMirrors.length > 0) needPurge = true;
-    const zipFailed = results.slice(0, MIRRORS.length).some(result => !result.ok && result.detail.startsWith('zip:'));
-    if (zipFailed) needZipPurge = true;
-    if (purgeThrottled) {
-      // purge 被限流时 CDN 只能等缓存自然过期，缩短等待间隔减少无意义请求
-      await new Promise(resolve => setTimeout(resolve, options.intervalSeconds * 1000));
-      continue;
-    }
 
     await new Promise(resolve => setTimeout(resolve, options.intervalSeconds * 1000));
   }
