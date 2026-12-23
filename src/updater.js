@@ -10,6 +10,10 @@
   const HANDLE_DB = 'italent-attendance-updater';
   const HANDLE_STORE = 'dir-handle';
   const HANDLE_KEY = 'extension-dir';
+  const FETCH_TIMEOUT_MS = 30000;
+  const MAX_PACKAGE_BYTES = 25 * 1024 * 1024;
+  const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+  const MAX_ZIP_ENTRIES = 2000;
 
   function effectiveMirrors() {
     const override = global.__ITALENT_UPDATER_TEST__;
@@ -22,6 +26,12 @@
   function mirrorUrl(host, path) {
     if (/^https?:\/\//i.test(host)) return `${host}/${path}`;
     return `https://${host}/gh/${REPO_OWNER}/${REPO_NAME}@${BRANCH}/${path}`;
+  }
+
+  function fetchTimeoutMs() {
+    const override = global.__ITALENT_UPDATER_TEST__;
+    const value = override && Number(override.fetchTimeoutMs);
+    return Number.isFinite(value) && value > 0 ? value : FETCH_TIMEOUT_MS;
   }
 
   function compareVersions(a, b) {
@@ -43,16 +53,29 @@
   }
 
   async function readResponseBuffer(response, onProgress) {
-    if (!onProgress || !response.body || typeof response.body.getReader !== 'function') {
-      return response.arrayBuffer();
+    const headers = response.headers && typeof response.headers.get === 'function' ? response.headers : null;
+    const declaredTotal = headers ? Number(headers.get('content-length')) || 0 : 0;
+    if (declaredTotal > MAX_PACKAGE_BYTES) {
+      throw new Error('更新包过大');
     }
-    const total = Number(response.headers.get('content-length')) || 0;
+    if (!onProgress || !response.body || typeof response.body.getReader !== 'function') {
+      const buffer = await response.arrayBuffer();
+      if (buffer && Number(buffer.byteLength) > MAX_PACKAGE_BYTES) {
+        throw new Error('更新包过大');
+      }
+      return buffer;
+    }
+    const total = declaredTotal;
     const reader = response.body.getReader();
     const chunks = [];
     let received = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (received + value.length > MAX_PACKAGE_BYTES) {
+        try { await reader.cancel(); } catch (error) { /* 忽略取消异常 */ }
+        throw new Error('更新包过大');
+      }
       chunks.push(value);
       received += value.length;
       onProgress(total ? Math.min(100, Math.round((received / total) * 100)) : -1, received, total);
@@ -70,8 +93,15 @@
     const errors = [];
     for (const host of effectiveMirrors()) {
       const url = mirrorUrl(host, path);
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer = null;
       try {
-        const response = await fetch(url, { cache: 'no-store' });
+        if (controller) {
+          timer = setTimeout(() => controller.abort(), fetchTimeoutMs());
+        }
+        const options = { cache: 'no-store' };
+        if (controller) options.signal = controller.signal;
+        const response = await fetch(url, options);
         if (!response.ok) {
           errors.push(`${host}: HTTP ${response.status}`);
           continue;
@@ -79,7 +109,12 @@
         if (!asArrayBuffer) return await response.json();
         return await readResponseBuffer(response, onProgress);
       } catch (error) {
-        errors.push(`${host}: ${error.message || error}`);
+        const reason = error && error.name === 'AbortError'
+          ? '请求超时'
+          : error && error.message ? error.message : error;
+        errors.push(`${host}: ${reason}`);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
     throw new Error(`更新源不可用（${errors.join('；')}）`);
@@ -87,7 +122,37 @@
 
   async function fetchLatest() {
     const manifest = await fetchFromMirrors('release/latest.json', false);
-    if (!manifest || !manifest.version) throw new Error('版本清单格式不正确');
+    return validateManifest(manifest);
+  }
+
+  function normalizePackagePath(value) {
+    const path = String(value || '').trim();
+    if (!path ||
+      path.includes('\\') ||
+      path.startsWith('/') ||
+      /^[a-z][a-z0-9+.-]*:/i.test(path) ||
+      path.split('/').some(part => !part || part === '.' || part === '..') ||
+      !/^release\/[A-Za-z0-9._/-]+\.zip$/i.test(path)) {
+      throw new Error('版本清单中的更新包路径不合法');
+    }
+    return path;
+  }
+
+  function isValidSha256(value) {
+    return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
+  }
+
+  function validateManifest(manifest) {
+    if (!manifest || typeof manifest !== 'object') {
+      throw new Error('版本清单格式不正确');
+    }
+    if (typeof manifest.version !== 'string' || !/^\d+(?:\.\d+)*$/.test(manifest.version)) {
+      throw new Error('版本清单格式不正确');
+    }
+    normalizePackagePath(manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`);
+    if (!isValidSha256(manifest.sha256)) {
+      throw new Error('版本清单缺少有效的 SHA-256 校验值');
+    }
     return manifest;
   }
 
@@ -151,16 +216,8 @@
   }
 
   async function resolveDirectoryHandle({ prompt }) {
-    let handle = null;
-    try {
-      handle = await readStoredHandle();
-    } catch (error) {
-      handle = null;
-    }
-    if (handle) {
-      const granted = await ensurePermission(handle);
-      if (granted) return handle;
-    }
+    const stored = await getUsableStoredHandle();
+    if (stored) return stored;
     if (!prompt) return null;
     if (typeof global.showDirectoryPicker !== 'function') {
       throw new Error('当前浏览器不支持选择目录，请手动解压更新');
@@ -168,8 +225,53 @@
     const picked = await global.showDirectoryPicker({ mode: 'readwrite', id: 'italent-attendance-dir' });
     const granted = await ensurePermission(picked);
     if (!granted) throw new Error('未获得该目录的访问权限');
+    if (!(await looksLikeExtensionDir(picked))) {
+      throw new Error('所选目录不是 iTalent 出勤统计扩展目录，请重新选择');
+    }
     await storeHandle(picked);
     return picked;
+  }
+
+  async function clearStoredHandle() {
+    try {
+      const db = await openHandleDb();
+      try {
+        await new Promise(resolve => {
+          const tx = db.transaction(HANDLE_STORE, 'readwrite');
+          const store = tx.objectStore(HANDLE_STORE);
+          const finish = () => resolve();
+          tx.oncomplete = finish;
+          tx.onerror = finish;
+          if (typeof store.delete === 'function') {
+            store.delete(HANDLE_KEY);
+          } else {
+            finish();
+          }
+        });
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      /* 清理旧目录授权失败时继续流程，重新选择即可 */
+    }
+  }
+
+  async function getUsableStoredHandle() {
+    let handle = null;
+    try {
+      handle = await readStoredHandle();
+    } catch (error) {
+      return null;
+    }
+    if (!handle) return null;
+    try {
+      const granted = await ensurePermission(handle);
+      if (granted && await looksLikeExtensionDir(handle)) return handle;
+    } catch (error) {
+      /* 句柄失效或权限变化，走重新选择 */
+    }
+    await clearStoredHandle();
+    return null;
   }
 
   async function fileExists(dir, name) {
@@ -208,41 +310,175 @@
   }
 
   function normalizeZipPath(path) {
-    const clean = path.replace(/\\/g, '/').replace(/^\.?\//, '');
+    const raw = String(path || '').replace(/\\/g, '/');
+    if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) {
+      throw new Error(`压缩包包含非法路径：${path}`);
+    }
+    const clean = raw.replace(/^(\.\/)+/, '');
     if (!clean || clean.endsWith('/')) return null;
-    if (clean.includes('..') || clean.startsWith('/')) throw new Error(`压缩包包含非法路径：${path}`);
-    return clean;
+    const parts = clean.split('/');
+    if (parts.some(part => !part || part === '.' || part === '..')) {
+      throw new Error(`压缩包包含非法路径：${path}`);
+    }
+    return parts.join('/');
   }
 
-  async function writeZipEntries(dir, files, onProgress) {
-    const entries = Object.entries(files);
-    let done = 0;
-    for (const [rawPath, bytes] of entries) {
+  function collectZipEntries(files) {
+    const entries = [];
+    for (const [rawPath, bytes] of Object.entries(files)) {
       const path = normalizeZipPath(rawPath);
       if (!path) continue;
-      const parts = path.split('/');
-      let target = dir;
-      for (let i = 0; i < parts.length - 1; i += 1) {
-        target = await target.getDirectoryHandle(parts[i], { create: true });
+      entries.push({ rawPath, path, bytes });
+    }
+    if (entries.length === 0) throw new Error('更新包为空');
+
+    // 打包脚本会把扩展放进 italent-attendance-tools/ 顶层目录，写回时剥离该目录。
+    const firstRoot = entries[0].path.split('/')[0];
+    const allUnderRoot = entries.every(entry => {
+      const parts = entry.path.split('/');
+      return parts.length > 1 && parts[0] === firstRoot;
+    });
+    if (allUnderRoot) {
+      entries.forEach(entry => {
+        entry.path = entry.path.split('/').slice(1).join('/');
+      });
+    }
+
+    const seen = new Set();
+    entries.forEach(entry => {
+      if (seen.has(entry.path)) throw new Error(`压缩包包含重复路径：${entry.path}`);
+      seen.add(entry.path);
+    });
+    return entries;
+  }
+
+  function decodeUtf8(bytes) {
+    if (typeof TextDecoder === 'function') {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return String.fromCharCode.apply(null, Array.from(bytes || []));
+  }
+
+  function validatePackageEntries(entries, manifest) {
+    if (entries.length > MAX_ZIP_ENTRIES) {
+      throw new Error('更新包文件数量过多');
+    }
+    let totalBytes = 0;
+    let manifestEntry = null;
+    for (const entry of entries) {
+      const size = entry.bytes && typeof entry.bytes.byteLength === 'number' ? entry.bytes.byteLength : 0;
+      totalBytes += size;
+      if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+        throw new Error('更新包解压后过大');
       }
-      const fileName = parts[parts.length - 1];
-      const handle = await target.getFileHandle(fileName, { create: true });
-      const writable = await handle.createWritable();
-      await writable.write(bytes);
-      await writable.close();
-      done += 1;
-      if (onProgress) onProgress(done, entries.length);
+      if (entry.path === 'manifest.json') manifestEntry = entry;
+    }
+    if (!manifestEntry) {
+      throw new Error('更新包缺少 manifest.json');
+    }
+    let packaged;
+    try {
+      packaged = JSON.parse(decodeUtf8(manifestEntry.bytes));
+    } catch (error) {
+      throw new Error('更新包 manifest.json 无法解析');
+    }
+    if (!isOurExtensionManifest(packaged)) {
+      throw new Error('更新包不是 iTalent 出勤统计扩展');
+    }
+    if (packaged.version !== manifest.version) {
+      throw new Error('更新包版本与版本清单不一致');
+    }
+  }
+
+  async function rollbackWrites(records, createdDirs) {
+    for (let index = records.length - 1; index >= 0; index -= 1) {
+      const record = records[index];
+      try {
+        if (record.existed && record.backup) {
+          const handle = await record.target.getFileHandle(record.name, { create: true });
+          const writable = await handle.createWritable();
+          await writable.write(record.backup);
+          await writable.close();
+        } else if (!record.existed) {
+          await record.target.removeEntry(record.name);
+        }
+      } catch (error) {
+        // 尽力恢复其余文件，避免单个回滚失败中断后续恢复。
+      }
+    }
+    for (let index = createdDirs.length - 1; index >= 0; index -= 1) {
+      const item = createdDirs[index];
+      try {
+        await item.parent.removeEntry(item.name);
+      } catch (error) {
+        // 目录可能已有其他文件，保留即可。
+      }
+    }
+  }
+
+  async function writeZipEntries(dir, entries, onProgress) {
+    const records = [];
+    const createdDirs = [];
+    let done = 0;
+    try {
+      for (const entry of entries) {
+        const parts = entry.path.split('/');
+        let target = dir;
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          const segment = parts[i];
+          let child = null;
+          try {
+            child = await target.getDirectoryHandle(segment);
+          } catch (error) {
+            child = null;
+          }
+          if (!child) {
+            child = await target.getDirectoryHandle(segment, { create: true });
+            createdDirs.push({ parent: target, name: segment });
+          }
+          target = child;
+        }
+        const fileName = parts[parts.length - 1];
+        let fileHandle = null;
+        let existed = false;
+        try {
+          fileHandle = await target.getFileHandle(fileName);
+          existed = true;
+        } catch (error) {
+          fileHandle = null;
+        }
+        if (!fileHandle) {
+          fileHandle = await target.getFileHandle(fileName, { create: true });
+        }
+        const record = { target, name: fileName, existed, backup: null, entry };
+        records.push(record);
+        if (existed) {
+          const file = await fileHandle.getFile();
+          record.backup = await file.arrayBuffer();
+        }
+      }
+
+      for (const record of records) {
+        const handle = await record.target.getFileHandle(record.name, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(record.entry.bytes);
+        await writable.close();
+        done += 1;
+        if (onProgress) onProgress(done, entries.length);
+      }
+    } catch (error) {
+      await rollbackWrites(records, createdDirs);
+      throw error;
     }
   }
 
   async function downloadPackage(manifest, onProgress) {
-    const path = manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`;
+    validateManifest(manifest);
+    const path = normalizePackagePath(manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`);
     const buffer = await fetchFromMirrors(path, true, onProgress);
-    if (manifest.sha256) {
-      const actual = await sha256Hex(buffer);
-      if (actual !== String(manifest.sha256).toLowerCase()) {
-        throw new Error('更新包校验失败，已取消更新');
-      }
+    const actual = await sha256Hex(buffer);
+    if (actual !== String(manifest.sha256).toLowerCase()) {
+      throw new Error('更新包校验失败，已取消更新');
     }
     return buffer;
   }
@@ -277,20 +513,38 @@
   function unzipWithProgress(buffer, onFile) {
     const fflate = global.fflate;
     const zipTotal = countZipEntries(buffer);
+    if (zipTotal > MAX_ZIP_ENTRIES) throw new Error('更新包文件数量过多');
     if (!fflate.Unzip || !fflate.UnzipInflate) {
       const files = fflate.unzipSync(new Uint8Array(buffer));
       const names = Object.keys(files);
-      names.forEach((name, index) => onFile(name, index + 1, names.length));
+      let totalBytes = 0;
+      names.forEach(name => {
+        totalBytes += files[name].byteLength;
+        if (totalBytes > MAX_UNCOMPRESSED_BYTES) throw new Error('更新包解压后过大');
+      });
+      names.forEach((name, index) => { if (onFile) onFile(name, index + 1, names.length); });
       return files;
     }
     const files = {};
+    let declaredBytes = 0;
+    let writtenBytes = 0;
     const unzipper = new fflate.Unzip();
     unzipper.register(fflate.UnzipInflate);
     unzipper.onfile = (file) => {
+      // 先按 ZIP 头声明的大小拦截压缩炸弹，避免解压阶段分配过量内存
+      const declared = Number(file.originalSize);
+      if (Number.isFinite(declared) && declared > 0) {
+        declaredBytes += declared;
+        if (declaredBytes > MAX_UNCOMPRESSED_BYTES) throw new Error('更新包解压后过大');
+      }
       const chunks = [];
       file.ondata = (err, data, final) => {
         if (err) throw err;
-        chunks.push(data);
+        if (data) {
+          writtenBytes += data.length;
+          if (writtenBytes > MAX_UNCOMPRESSED_BYTES) throw new Error('更新包解压后过大');
+          chunks.push(data);
+        }
         if (!final) return;
         const totalBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
         const merged = new Uint8Array(totalBytes);
@@ -309,6 +563,12 @@
   }
 
   async function applyUpdate(manifest, onProgress) {
+    validateManifest(manifest);
+    // 目录选择器需要用户手势触发；在下载/解压前先完成目录授权与校验。
+    const dir = await resolveDirectoryHandle({ prompt: true });
+    if (!dir || !(await looksLikeExtensionDir(dir))) {
+      throw new Error('所选目录不是 iTalent 出勤统计扩展目录，请重新选择');
+    }
     reportProgress(onProgress, 'download', { percent: 0 });
     const buffer = await downloadPackage(manifest, (percent, received, total) => {
       reportProgress(onProgress, 'download', { percent, received, total });
@@ -320,16 +580,14 @@
     const files = unzipWithProgress(buffer, (name, done, total) => {
       reportProgress(onProgress, 'unzip', { done, total: total || done, name });
     });
-    reportProgress(onProgress, 'unzip', { done: Object.keys(files).length, total: Object.keys(files).length });
-    const dir = await resolveDirectoryHandle({ prompt: true });
-    if (!(await looksLikeExtensionDir(dir))) {
-      throw new Error('所选目录不是 iTalent 出勤统计扩展目录，请重新选择');
-    }
-    await writeZipEntries(dir, files, (done, total) => {
+    const entries = collectZipEntries(files);
+    validatePackageEntries(entries, manifest);
+    reportProgress(onProgress, 'unzip', { done: entries.length, total: entries.length });
+    await writeZipEntries(dir, entries, (done, total) => {
       reportProgress(onProgress, 'write', { done, total });
     });
-    reportProgress(onProgress, 'done', { total: Object.keys(files).length });
-    return { version: manifest.version, fileCount: Object.keys(files).length, directory: dir.name || '' };
+    reportProgress(onProgress, 'done', { total: entries.length });
+    return { version: manifest.version, fileCount: entries.length, directory: dir.name || '' };
   }
 
   function reloadExtension() {
