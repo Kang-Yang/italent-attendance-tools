@@ -146,8 +146,10 @@
 在项目根目录执行：
 
 ```powershell
-.\package.cmd
+node scripts/package.js
 ```
+
+Windows 下也可以直接运行 `.\package.cmd`。
 
 命令会读取 `manifest.json` 中的版本号，并生成：
 
@@ -155,16 +157,19 @@
 dist/italent-attendance-tools-v版本号.zip
 ```
 
-命令同时生成 `dist/latest.json`，把安装包同步到 `release/` 并生成该目录下的 `latest.json`，写入安装包 SHA-256 和更新日志首节内容。打包文件夹仅复制扩展所需文件，不包含脚本、文档或测试目录；`release/` 内非当前版本的 zip 会被清理。
+命令同时生成 `dist/latest.json`、`dist/release-notes.md`，把安装包同步到 `release/` 并生成该目录下的 `latest.json`，写入安装包 SHA-256 和更新日志首节内容。打包使用固定时间戳，同一份源码重复打包结果一致。打包仅复制扩展所需文件，不包含脚本、文档或测试目录；`release/` 内非当前版本的 zip 会被清理。
+
+打包前会校验 `manifest.json` 的版本与 `CHANGELOG.md` 顶部版本一致且存在更新条目。可用 `node scripts/package.js --check` 只校验不写文件；`node scripts/verify_release.js` 校验 `release/` 产物与源码、清单一致（`--artifacts-only` 只核对已提交产物自身，`--source-only` 只核对版本一致性，`--tag vX.Y.Z` 额外校验 tag 与版本一致）。
 
 发送给同事时，可将 zip 解压后直接加载该目录，或跟随下方流程使用在线更新。
 
 ### 打包与发布
 
 - `develop` 用于开发与测试；验证通过后合并到 `master`。
-- 每个正式版本同步更新 `manifest.json` 和 `CHANGELOG.md`，运行 `package.cmd` 生成该版本安装包及 `release/latest.json`，验证后合并发布。版本清单取更新日志的第一节，打包前先补齐该版本日志。
-- 发布顺序：合并到 `master` → 创建并推送 `v版本号` 标签（如 `v1.0.13`）→ 创建同名 GitHub Release 并附上安装包。日常提交不打 tag，同一版本修复须递增版本号。新增 `release/` 文件后，合并前确认相关 CDN 路径已可访问。
-- 扩展默认从 `master` 上的 `release/latest.json` 读取版本和安装包路径，经 jsDelivr 的 3 个镜像依次尝试，**不读取 GitHub Releases API，也不依赖 tag**。只有 `latest.json` 的版本高于当前版本才提示更新；打 tag 本身不会上线新版本。
+- 每个正式版本同步更新 `manifest.json` 和 `CHANGELOG.md`，版本清单取更新日志的第一节，打包前先补齐该版本日志。日常提交不打 tag，同一版本修复须递增版本号。
+- `develop` 与 `master` 的推送以及 PR 会触发 CI：语法检查、4 个回归测试脚本、打包校验（版本一致）与已提交 `release/` 产物的自洽校验；`release` 目录的路径变化不触发 CI。
+- 发布由 GitHub Actions 完成：合并到 `master` 后创建并推送 `v版本号` 标签（如 `v1.0.14`），`Release` workflow 会校验 tag 与版本一致、跑测试、重新打包、把 `release/` 提交回 `master`、创建或更新同名 GitHub Release 并上传安装包、刷新 jsDelivr 缓存并等待 3 个 jsDelivr 镜像与 raw 兜底都生效。在 Actions 页对 `Release` workflow 手动运行并填写 `v版本号` 也可重新发布或补发 Release。
+- 扩展从 `master` 上的 `release/latest.json` 读取版本和安装包路径，**同时询问 3 个 jsDelivr 镜像和 `raw.githubusercontent.com` 兜底，取版本最高的一份清单**（单个 CDN 节点缓存滞后约 12 小时，不能只看第一个返回的镜像）；下载安装包时按「jsDelivr 3 个镜像 → raw」依次回退，**不读取 GitHub Releases API，也不依赖 tag**。只有 `latest.json` 的版本高于当前版本才提示更新；打 tag 本身不会上线新版本。
 
 ### 在线更新与手动回退
 
@@ -186,12 +191,14 @@ dist/italent-attendance-tools-v版本号.zip
 ```
 italent-attendance-tools/
 ├── manifest.json      # 扩展配置文件
-├── package.cmd        # 一键打包入口
+├── package.cmd        # Windows 一键打包入口（调用 scripts/package.js）
 ├── popup.html         # 弹出界面
 ├── changelog.html     # 扩展内更新日志页面
 ├── CHANGELOG.md       # 更新日志
 ├── scripts/           # 打包、测试和本地更新模拟脚本（不打包进扩展）
-│   ├── package.ps1                   # 生成扩展 zip 包及更新清单
+│   ├── package.js                    # 跨平台生成扩展 zip 包及更新清单
+│   ├── verify_release.js             # 校验版本一致性与 release 产物
+│   ├── wait_for_cdn.js               # 发布后等待 jsDelivr 镜像生效
 │   ├── test_tab_lookup.js            # 标签页候选与注入保护测试
 │   ├── test_public_out_fallback.js   # 公出/登录判定等用例
 │   ├── test_updater.js               # 版本比较与哈希校验测试

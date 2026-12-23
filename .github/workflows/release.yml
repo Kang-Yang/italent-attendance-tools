@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布或修复的版本号标签（如 v1.0.14）'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify tag matches manifest
+        run: node scripts/verify_release.js --tag "$TAG" --source-only
+
+      - name: Ensure tag exists
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "标签 ${TAG} 不存在，请先创建并推送标签" >&2
+            exit 1
+          fi
+          EXPECTED="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          if ! git merge-base --is-ancestor "$EXPECTED" HEAD; then
+            echo "标签 ${TAG} 指向的提交尚未合并到 master，请先合并后再发布" >&2
+            exit 1
+          fi
+
+      - name: Run tests
+        run: |
+          for file in src/*.js scripts/*.js; do node --check "$file"; done
+          node scripts/test_updater.js
+          node scripts/test_updater_flow.js
+          node scripts/test_public_out_fallback.js
+          node scripts/test_tab_lookup.js
+
+      - name: Build package
+        run: node scripts/package.js
+
+      - name: Verify release artifacts
+        run: node scripts/verify_release.js
+
+      - name: Commit release files
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release/
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "chore(release): 发布 ${TAG} 安装包与清单"
+            git push origin HEAD:master
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${TAG#v}"
+          ZIP="release/italent-attendance-tools-v${VERSION}.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --notes-file dist/release-notes.md
+          else
+            gh release create "$TAG" "$ZIP" --title "$TAG" --notes-file dist/release-notes.md
+          fi
+
+      - name: Purge jsDelivr cache
+        run: |
+          VERSION="${TAG#v}"
+          for path in "release/latest.json" "release/italent-attendance-tools-v${VERSION}.zip"; do
+            echo "purging ${path}"
+            if ! curl -fsS "https://purge.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/${path}"; then
+              echo "purge 失败：${path}（后续 Wait for CDN 会重试）" >&2
+            fi
+          done
+
+      - name: Wait for CDN
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/wait_for_cdn.js "${TAG#v}" --timeout 180
