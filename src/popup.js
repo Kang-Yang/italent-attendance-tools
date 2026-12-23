@@ -53,6 +53,8 @@ const HOLIDAY_SOURCES = [
 ];
 const HOLIDAY_CACHE_KEY = 'holidayDaysCache';
 const HOLIDAY_CACHE_TTL = 30 * 24 * 60 * 60 * 1000;
+// 未覆盖当前年+次年的残缺缓存只短期有效，避免长期占用
+const HOLIDAY_PARTIAL_CACHE_TTL = 24 * 60 * 60 * 1000;
 const HOLIDAY_FETCH_TIMEOUT = 4000;
 // 缓存缺失/过期时首屏最多等这么久；超时先用内置表出结果，抓取完成后再自动纠偏
 const HOLIDAY_FIRST_PAINT_WAIT = 1500;
@@ -82,15 +84,23 @@ async function fetchHolidayYear(base, year) {
 }
 
 async function loadHolidayDaysFromNetwork(years) {
+  let best = null;
   for (const base of HOLIDAY_SOURCES) {
     const collected = [];
+    const collectedYears = [];
     for (const year of years) {
       const days = await fetchHolidayYear(base, year);
-      if (days) collected.push(...days);
+      if (days) {
+        collected.push(...days);
+        collectedYears.push(year);
+      }
     }
-    if (collected.length > 0) return { days: collected, source: base };
+    if (collected.length === 0) continue;
+    const result = { days: collected, source: base, years: collectedYears };
+    if (collectedYears.length === years.length) return result;
+    if (!best || collectedYears.length > best.years.length) best = result;
   }
-  return null;
+  return best;
 }
 
 async function readCachedHolidayDays() {
@@ -113,10 +123,10 @@ async function refreshHolidayDays() {
       console.log('[holiday] 未获取到节假日数据，改用内置表');
       return false;
     }
-    const { days, source } = result;
+    const { days, source, years } = result;
     holidayDaysCache = days;
-    await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days, source } });
-    console.log(`[holiday] 节假日数据已更新：${days.length} 天，来源 ${source}`);
+    await chrome.storage.local.set({ [HOLIDAY_CACHE_KEY]: { fetchedAt: Date.now(), days, source, years } });
+    console.log(`[holiday] 节假日数据已更新：${days.length} 天，来源 ${source}，年份 ${years.join(',')}`);
     return true;
   } catch (e) {
     console.log('刷新节假日数据失败，改用内置表:', e);
@@ -125,7 +135,11 @@ async function refreshHolidayDays() {
 }
 
 function isHolidayCacheFresh(cache) {
-  return Boolean(cache && Number.isFinite(cache.fetchedAt) && Date.now() - cache.fetchedAt < HOLIDAY_CACHE_TTL);
+  if (!cache || !Number.isFinite(cache.fetchedAt)) return false;
+  const cachedYears = Array.isArray(cache.years) ? cache.years : [];
+  const coversTargetYears = getHolidayTargetYears().every(year => cachedYears.includes(year));
+  const ttl = coversTargetYears ? HOLIDAY_CACHE_TTL : HOLIDAY_PARTIAL_CACHE_TTL;
+  return Date.now() - cache.fetchedAt < ttl;
 }
 
 // 确保节假日数据可用：
@@ -168,7 +182,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   runStatistics({ auto: true });
   if (pendingHoliday) {
     pendingHoliday.then(ok => {
-      if (ok) runStatistics({ auto: true });
+      if (ok) runStatistics({ auto: true, queueIfBusy: true });
     });
   }
 });
@@ -932,11 +946,15 @@ function updateTodayFirstCardFromResult(result) {
 }
 
 let statisticsLoading = false;
+let statisticsRerunPending = false;
 
 // 开始统计
 async function runStatistics(options = {}) {
-  const { auto = false } = options;
-  if (statisticsLoading) return;
+  const { auto = false, queueIfBusy = false } = options;
+  if (statisticsLoading) {
+    if (queueIfBusy) statisticsRerunPending = true;
+    return;
+  }
   statisticsLoading = true;
 
   // 保存设置
@@ -1096,6 +1114,10 @@ async function runStatistics(options = {}) {
     statisticsLoading = false;
     startBtn.disabled = false;
     startBtn.innerHTML = startBtnContent;
+    if (statisticsRerunPending) {
+      statisticsRerunPending = false;
+      runStatistics({ auto: true });
+    }
   }
 }
 
@@ -1195,21 +1217,32 @@ function formatReportTag(record, tag) {
     .map(item => item.text)].join(' ');
 }
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderDetailDate(r, tags, holidayTags) {
   const dateText = `${r.date} ${r.weekday}`;
+  const safeDateText = escapeHtml(dateText);
   const timeDetails = getRecordTimeDetails(r, tags);
   if (tags.length === 0 && !holidayTags) {
-    return `<span class="detail-date"><span class="detail-date-main">${dateText}</span></span>`;
+    return `<span class="detail-date"><span class="detail-date-main">${safeDateText}</span></span>`;
   }
   const tagRows = tags.map(tag => {
     const time = timeDetails.find(item => item.tag === tag);
+    const safeTag = escapeHtml(tag);
     return `<span class="detail-tag-row">
-      <span class="tag ${getTagClass(tag)}" title="${tag}">${tag}</span>
-      ${time ? `<span class="detail-record-time">${time.text}</span>` : ''}
+      <span class="tag ${getTagClass(tag)}" title="${safeTag}">${safeTag}</span>
+      ${time ? `<span class="detail-record-time">${escapeHtml(time.text)}</span>` : ''}
     </span>`;
   }).join('');
   return `<span class="detail-date detail-date-actions">
-    <span class="detail-date-main">${dateText}</span>
+    <span class="detail-date-main">${safeDateText}</span>
     <span class="detail-tags">${tagRows}${holidayTags}</span>
   </span>`;
 }
@@ -1224,21 +1257,24 @@ function renderDetailRecord(r) {
     r.overtimeTime ? `加班 ${r.overtimeTime}` : ''
   ].filter(Boolean).join(' / ');
   const title = [timeRange, breakdown].filter(Boolean).join(' / ');
+  const safeTimeRange = escapeHtml(timeRange);
+  const safeBreakdown = escapeHtml(breakdown);
+  const safeTitle = escapeHtml(title);
   let hoursInfo = hoursText;
   if (timeRange) {
-    hoursInfo = `<span title="${title}">${hoursText} · ${timeRange}</span>`;
+    hoursInfo = `<span title="${safeTitle}">${hoursText} · ${safeTimeRange}</span>`;
   } else if (breakdown) {
-    hoursInfo = `<span title="${breakdown}">${hoursText}</span>`;
+    hoursInfo = `<span title="${safeBreakdown}">${hoursText}</span>`;
   }
 
   // 节假日前标签
   const actionTags = getDisplayTags(r.tags);
   let holidayTags = '';
   if (r.holidayEve) {
-    holidayTags += `<span class="tag tag-holiday">${r.holidayEve}</span>`;
+    holidayTags += `<span class="tag tag-holiday">${escapeHtml(r.holidayEve)}</span>`;
   }
   if (r.restDayLabel) {
-    holidayTags += `<span class="tag tag-holiday">${r.restDayLabel}</span>`;
+    holidayTags += `<span class="tag tag-holiday">${escapeHtml(r.restDayLabel)}</span>`;
   }
 
   let surplusInfo = '';
