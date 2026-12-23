@@ -75,8 +75,17 @@ async function main() {
   const deadline = Date.now() + options.timeoutSeconds * 1000;
   const zipName = 'italent-attendance-tools-v' + options.version + '.zip';
   let attempt = 0;
+  let needPurge = false;
+  let needZipPurge = false;
   for (;;) {
     attempt += 1;
+    // 上一轮发现 jsDelivr 仍是旧版/旧 zip：先补刷再查，避免白等一个轮询间隔
+    if (attempt > 1) {
+      if (needPurge) await purge('release/latest.json');
+      if (needZipPurge) await purge('release/' + zipName);
+      needPurge = false;
+      needZipPurge = false;
+    }
     const hosts = MIRRORS.concat(RAW_HOST);
     const results = await Promise.all(hosts.map(host => checkHost(host, options.version, zipName)));
     const staleMirrors = results.filter(result => !result.ok && MIRRORS.includes(result.host));
@@ -106,14 +115,10 @@ async function main() {
 
     console.log('waiting #' + attempt + ': ' + results.map(result => result.host + '=' + result.detail).join(', '));
 
-    // 单次 purge 可能仍被旧缓存命中，有 jsDelivr 镜像未生效时在重试循环里再次 purge
-    if (attempt > 1 && staleMirrors.length > 0) {
-      await purge('release/latest.json');
-    }
+    // 单次 purge 可能仍被旧缓存命中，记录需要补刷的路径，下一轮开始前重试
+    if (staleMirrors.length > 0) needPurge = true;
     const zipFailed = results.slice(0, MIRRORS.length).some(result => !result.ok && result.detail.startsWith('zip:'));
-    if (attempt > 1 && zipFailed) {
-      await purge('release/' + zipName);
-    }
+    if (zipFailed) needZipPurge = true;
 
     await new Promise(resolve => setTimeout(resolve, options.intervalSeconds * 1000));
   }
