@@ -727,8 +727,6 @@ function setTodayFirstCardState(value, options = {}) {
   }
 }
 
-const LEAVE_SURPLUS_CAP_HOURS = 2;
-
 // 解析 "HH:MM[:SS]" 为分钟数，失败返回 null
 function parseClockMinutes(value) {
   const match = String(value || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
@@ -739,17 +737,12 @@ function parseClockMinutes(value) {
   return hours * 60 + minutes;
 }
 
-// 由今日首卡 + 当日标准工时推算最早下班时间：净富余为正可提前（最多抵扣 2 小时），为负则顺延
-function computeEarliestLeaveTime(firstCardText, netSurplusHours, standardHours) {
+// 由今日首卡 + 当日标准工时推算最早下班时间（不抵扣净富余）
+function computeEarliestLeaveTime(firstCardText, standardHours) {
   const startMinutes = parseClockMinutes(firstCardText);
   if (startMinutes === null || !(standardHours > 0)) return null;
 
-  const base = startMinutes + standardHours * 60;
-  const surplus = Number.isFinite(netSurplusHours) ? netSurplusHours : 0;
-  const credit = surplus > 0 ? Math.min(surplus, LEAVE_SURPLUS_CAP_HOURS) * 60 : 0;
-  const debt = surplus < 0 ? Math.abs(surplus) * 60 : 0;
-  let minutes = Math.max(base - credit + debt, startMinutes);
-  minutes = Math.round(minutes);
+  let minutes = Math.round(startMinutes + standardHours * 60);
   if (minutes >= 24 * 60) minutes = 24 * 60 - 1;
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 }
@@ -762,7 +755,7 @@ function setTodayLeaveTimeState(value, options = {}) {
   todayLeaveTimeEl.classList.toggle('is-muted', muted);
 }
 
-// 根据统计结果/首卡结果刷新「最早下班」：需要今日标准工时与当月净富余
+// 根据统计结果/首卡结果刷新「最早下班」：需要今日标准工时
 function updateTodayLeaveTime(result, firstCardText) {
   if (!todayLeaveTimeEl) return;
   const standardHours = result && result.todayStandardHours !== undefined
@@ -772,20 +765,12 @@ function updateTodayLeaveTime(result, firstCardText) {
     setTodayLeaveTimeState('--', { muted: true, title: '今日为休息日或未取到今日标准工时' });
     return;
   }
-  const summary = result && result.summary ? result.summary : (lastResult && lastResult.summary);
-  const netSurplus = summary ? Number(summary.netSurplus) : NaN;
-  const leave = computeEarliestLeaveTime(firstCardText, netSurplus, standardHours);
+  const leave = computeEarliestLeaveTime(firstCardText, standardHours);
   if (!leave) {
     setTodayLeaveTimeState('--', { muted: true, title: '暂无今日首卡，无法推算最早下班' });
     return;
   }
-  const surplus = Number.isFinite(netSurplus) ? netSurplus : 0;
-  const credit = surplus > 0 ? Math.min(surplus, LEAVE_SURPLUS_CAP_HOURS) : 0;
-  const debt = surplus < 0 ? Math.abs(surplus) : 0;
-  let detail = `按今日标准工时 ${standardHours} 小时`;
-  if (credit > 0) detail += `，抵扣净富余 ${credit} 小时（上限 ${LEAVE_SURPLUS_CAP_HOURS} 小时）`;
-  if (debt > 0) detail += `，净富余为 -${debt} 小时，需顺延`;
-  setTodayLeaveTimeState(leave, { title: `最早下班 ${leave}（${detail}）` });
+  setTodayLeaveTimeState(leave, { title: `最早下班 ${leave}（按今日标准工时 ${standardHours} 小时）` });
 }
 
 // 应用首卡信息：公出/出差早于原始首卡时，以更早的公出/出差开始时间为准
