@@ -22,7 +22,10 @@ function loadUpdater(overrides = {}) {
     crypto: crypto.webcrypto,
     fetch: overrides.fetch,
     indexedDB: overrides.indexedDB,
-    setTimeout
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    TextDecoder
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
