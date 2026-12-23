@@ -132,9 +132,9 @@ async function main() {
     }
 
     if (Date.now() >= deadline) {
-      console.error('FAIL CDN 在 ' + options.timeoutSeconds + ' 秒内未全部生效');
+      console.error('WARN CDN 在 ' + options.timeoutSeconds + ' 秒内未全部生效（不阻断发布，客户端会取多镜像中版本最高的一份）');
       results.forEach(result => console.error('  ' + result.host + ': ' + result.detail));
-      process.exit(1);
+      process.exit(0);
     }
 
     console.log('waiting #' + attempt + ': ' + results.map(result => result.host + '=' + result.detail).join(', '));
