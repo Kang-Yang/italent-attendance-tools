@@ -1860,9 +1860,20 @@ async function executeAttendanceStats(config) {
     if (isWeekend(dateStr) && !isAdjustedWorkday(dateStr)) return '周末';
     return null;
   }
-  function getDailyStandardHours(dateStr) {
+  // 末卡落在固定午休 [12:00, 13:00) 内时只结清了上午段，当日标准按净 8 小时；13:00 及以后按 9 小时
+  function getLastCardStandardHours(lastCard) {
+    const minutes = parseTimeMinutes(lastCard);
+    if (minutes === null || minutes < 12 * 60 || minutes >= 13 * 60) {
+      return STANDARD_HOURS;
+    }
+    return Math.min(STANDARD_HOURS, 8);
+  }
+  function getDailyStandardHours(dateStr, lastCard) {
     if (getRestDayLabel(dateStr)) return 0;
-    return isHolidayEve(dateStr) ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
+    const holidayEve = isHolidayEve(dateStr);
+    if (lastCard === undefined || lastCard === null) return holidayEve ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
+    const standard = getLastCardStandardHours(lastCard);
+    return holidayEve ? Math.min(standard, HOLIDAY_EVE_STANDARD) : standard;
   }
   function parseTimeMinutes(value) {
     const parsed = parseClockTime(value);
@@ -2379,7 +2390,7 @@ async function executeAttendanceStats(config) {
           todayRecord && todayRecord.businessTripTime
         ),
         lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
-        todayStandardHours: getDailyStandardHours(date),
+        todayStandardHours: getDailyStandardHours(date, todayRecord && todayRecord.lastCard),
         source: 'api',
         reachable: apiResult.reachable,
         debug: apiResult.debug
@@ -3021,7 +3032,7 @@ async function executeAttendanceStats(config) {
   uniqueRecords.forEach(r => {
     const restDayLabel = getRestDayLabel(r.date);
     const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-    const dailyStandard = roundHours(getDailyStandardHours(r.date));
+    const dailyStandard = roundHours(getDailyStandardHours(r.date, r.lastCard));
     const cardHours = calculateAttendanceMinutes(r) / 60;
     const workHours = cardHours > 0 ? cardHours : r.workHours;
     // 公出/出差替换打卡区间时不能重复计入；没有打卡时它们仍是有效出勤。
@@ -3062,7 +3073,9 @@ async function executeAttendanceStats(config) {
     todayLastCard: todayInTargetRange
       ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
       : null,
-    todayStandardHours: todayInTargetRange ? getDailyStandardHours(todayDate) : null,
+    todayStandardHours: todayInTargetRange
+      ? getDailyStandardHours(todayDate, todayRecord && todayRecord.lastCard)
+      : null,
     config: {
       standardHoursPerDay: STANDARD_HOURS,
       holidayEveStandardHours: HOLIDAY_EVE_STANDARD,
