@@ -1191,17 +1191,19 @@ startBtn.addEventListener('click', () => {
   runStatistics();
 });
 
-// 小时转换为 "Xh Ym" 格式
+// 小时转换为 "Xh Ym" 格式：整数部分是小时，小数两位直接是分钟（5.12 → 5h12m），不按 × 60 换算
 function formatHoursToHM(hours) {
-  const absHours = Math.abs(hours);
+  const value = Number(hours) || 0;
+  const sign = value < 0 ? '-' : '';
+  const absHours = Math.abs(value);
   const h = Math.floor(absHours);
-  const m = Math.round((absHours - h) * 60);
+  const m = Math.round((absHours - h) * 100);
   if (h > 0 && m > 0) {
-    return `${h}h${m}m`;
+    return `${sign}${h}h${m}m`;
   } else if (h > 0) {
-    return `${h}h`;
+    return `${sign}${h}h`;
   } else {
-    return `${m}m`;
+    return `${sign}${m}m`;
   }
 }
 
@@ -1486,7 +1488,8 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
     (r.tags || []).forEach(tag => lineTags.push(formatReportTag(r, tag)));
     const tagText = lineTags.map(tag => `[${tag}]`).join('');
     const timeRange = getRecordTimeRange(r);
-    let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h (${timeRange})`;
+    let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h`;
+    if (timeRange) line += ` ${timeRange}`;
     if (r.surplus > 0) line += ` +${formatHoursToHM(r.surplus)}`;
     else if (r.deficit > 0) line += ` -${formatHoursToHM(r.deficit)}`;
     report += line + '\n';
