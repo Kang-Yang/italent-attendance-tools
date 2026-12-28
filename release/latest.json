@@ -1,15 +1,14 @@
 {
-  "version": "1.0.17",
-  "packageUrl": "release/italent-attendance-tools-v1.0.17.zip",
-  "sha256": "f803c14dfa8374dac5ee57b91da7233fd1dc22776d8542e324eac0c0e873ff60",
+  "version": "1.0.18",
+  "packageUrl": "release/italent-attendance-tools-v1.0.18.zip",
+  "sha256": "91c52cbd34cf3ef9692f9c649b6c7cc7a93cafa100086402e3376aa10561fb7c",
   "notes": [
-    "缺勤标准工时按末卡时刻分档：末卡落在固定午休 12:00–13:00 内按 8 小时净标准（如 12:05 下班，缺勤 = 8 − 2.88 = 5h12m）；13:00 及以后按 9 小时标准；12:00 整归午休档、13:00 整归 9 小时档",
-    "今日「最早下班」推算同步套用该分档"
+    "修复缺勤/富余时长显示少 5 分钟：小时转「Xh Ym」时小数两位直接作为分钟（5.12 → 5h12m，不再按 ×60 四舍五入成 5h7m）"
   ],
   "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
-    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.17.zip"
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.18.zip"
   ]
 }
