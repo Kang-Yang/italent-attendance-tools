@@ -1,16 +1,15 @@
 {
-  "version": "1.0.16",
-  "packageUrl": "release/italent-attendance-tools-v1.0.16.zip",
-  "sha256": "d9922570dd0f4e27b20b34b110e7f16a4e5ceb7f25350f67eb11a54b80fbbea0",
+  "version": "1.0.17",
+  "packageUrl": "release/italent-attendance-tools-v1.0.17.zip",
+  "sha256": "f803c14dfa8374dac5ee57b91da7233fd1dc22776d8542e324eac0c0e873ff60",
   "notes": [
-    "今日首卡卡片新增「最早下班」时间：按今日首卡 + 当日标准工时推算（如 9:00 上班、标准工时 9 小时 → 18:00），休息日或无首卡显示 `--`，悬停可看推算依据",
-    "今日首卡卡片改版：卡片白底 + 紫色徽章展示最早下班，刷新按钮移至卡片最右侧，加载/无数据时徽章保持紫色",
-    "今日首卡时间显示精确到分钟（如 08:43），悬停仍展示原始完整时间"
+    "缺勤标准工时按末卡时刻分档：末卡落在固定午休 12:00–13:00 内按 8 小时净标准（如 12:05 下班，缺勤 = 8 − 2.88 = 5h12m）；13:00 及以后按 9 小时标准；12:00 整归午休档、13:00 整归 9 小时档",
+    "今日「最早下班」推算同步套用该分档"
   ],
   "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.16.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.16.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.16.zip",
-    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.16.zip"
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.17.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.17.zip"
   ]
 }
