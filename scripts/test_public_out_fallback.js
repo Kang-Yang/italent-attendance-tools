@@ -128,9 +128,12 @@ function formatHoursToHM(hours) {
 }
 let currentRows = [];
 
+// 测试数据不能落在「今天」，否则会被 includeToday: false 过滤掉
 function currentMonthDate(day) {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const today = now.getDate();
+  const safeDay = day === today ? (day === 1 ? 2 : 1) : day;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 }
 
 function cell(value) {
