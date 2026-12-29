@@ -118,13 +118,25 @@ function createAttendanceReport(result) {
   )(result);
 }
 
-function formatHoursToHM(hours) {
-  const absHours = Math.abs(hours);
-  const h = Math.floor(absHours);
-  const m = Math.round((absHours - h) * 60);
-  if (h > 0 && m > 0) return `${h}h${m}m`;
-  if (h > 0) return `${h}h`;
-  return `${m}m`;
+// 与 src/popup.js 保持同一实现，避免测试用旧口径掩盖回归
+const formatHoursToHM = vm.runInNewContext(`(${extractFunction('formatHoursToHM')})`);
+
+function renderNetSurplus(netSurplus) {
+  const els = { totalHours: {}, workDays: {}, expectedHours: {}, netSurplus: {} };
+  const sandbox = {
+    hideCopyFeedback() {},
+    totalHoursEl: els.totalHours,
+    workDaysEl: els.workDays,
+    expectedHoursEl: els.expectedHours,
+    netSurplusEl: els.netSurplus,
+    formatHoursToHM,
+    renderDailyDetails() {},
+    resultCard: { classList: { add() {} } },
+    document: { getElementById: () => ({ className: '' }) },
+    __summary: netSurplus
+  };
+  vm.runInNewContext(`${extractFunction('displayResult')}; displayResult({ summary: __summary, records: [] });`, sandbox);
+  return els.netSurplus;
 }
 let currentRows = [];
 
@@ -176,6 +188,30 @@ async function runCase(name, rows, verify) {
 }
 
 async function main() {
+  [
+    [5.12, '5h12m'],
+    [-5.12, '-5h12m'],
+    [9.73, '10h13m'],
+    [2.71, '3h11m'],
+    [0.6, '1h'],
+    [0.05, '5m'],
+    [0, '0m']
+  ].forEach(([input, expected]) => {
+    const actual = formatHoursToHM(input);
+    if (actual !== expected) throw new Error(`formatHoursToHM(${input}) 期望 ${expected}，实际 ${actual}`);
+    console.log(`PASS 时长格式化 ${input} -> ${expected}`);
+  });
+
+  const negativeNet = renderNetSurplus({ netSurplus: '-2.71', grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
+  if (negativeNet.textContent !== '-3h11m' || negativeNet.title !== '-2.71 小时') {
+    throw new Error(`负净富余显示错误: ${JSON.stringify(negativeNet)}`);
+  }
+  const positiveNet = renderNetSurplus({ netSurplus: '2.71', grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
+  if (positiveNet.textContent !== '+3h11m') {
+    throw new Error(`正净富余显示错误: ${JSON.stringify(positiveNet)}`);
+  }
+  console.log('PASS 净富余负值不出现双负号');
+
   const testDate = currentMonthDate(28);
   const mixedDate = currentMonthDate(27);
 
@@ -202,6 +238,11 @@ async function main() {
       const record = result.records.find(row => row.date === testDate);
       if (!record || record.dailyTotal !== 9.17) {
         throw new Error(`打卡与公出重复累计: ${JSON.stringify(record)}`);
+      }
+      const s = result.summary;
+      const partsSum = Number(s.workHours) + Number(s.publicOutHours) + Number(s.businessTripHours) + Number(s.leaveHours);
+      if (Math.abs(partsSum - Number(s.grandTotalHours)) > 0.001) {
+        throw new Error(`分项之和 ${partsSum} 与总工时 ${s.grandTotalHours} 不一致`);
       }
     }
   );

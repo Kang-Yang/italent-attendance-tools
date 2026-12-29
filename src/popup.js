@@ -1191,13 +1191,17 @@ startBtn.addEventListener('click', () => {
   runStatistics();
 });
 
-// 小时转换为 "Xh Ym" 格式：整数部分是小时，小数两位直接是分钟（5.12 → 5h12m），不按 × 60 换算
+// 小时转换为 "Xh Ym" 格式：整数部分是小时，小数两位直接是分钟（5.12 → 5h12m），不按 × 60 换算；分钟满 60 向小时进位
 function formatHoursToHM(hours) {
   const value = Number(hours) || 0;
   const sign = value < 0 ? '-' : '';
-  const absHours = Math.abs(value);
-  const h = Math.floor(absHours);
-  const m = Math.round((absHours - h) * 100);
+  const totalMinutes = Math.round(Math.abs(value) * 100);
+  let h = Math.floor(totalMinutes / 100);
+  let m = totalMinutes % 100;
+  if (m >= 60) {
+    h += Math.floor(m / 60);
+    m %= 60;
+  }
   if (h > 0 && m > 0) {
     return `${sign}${h}h${m}m`;
   } else if (h > 0) {
@@ -1229,6 +1233,35 @@ function formatClockTime(value) {
   return match ? match[1].padStart(5, '0') : '';
 }
 
+// 公出/出差批准时段的结束时刻（支持 "09:00-12:00, 13:00-18:00" 多段）
+function getApprovedEndMinutes(value) {
+  const text = String(value || '');
+  const ends = [];
+  const pattern = /(\d{1,2}):(\d{2})(?::\d{2})?\s*-\s*(\d{1,2}):(\d{2})(?::\d{2})?/g;
+  let match;
+  while ((match = pattern.exec(text))) {
+    const h = Number(match[3]);
+    const m = Number(match[4]);
+    if (h <= 23 && m <= 59) ends.push(h * 60 + m);
+  }
+  return ends.length > 0 ? Math.max(...ends) : null;
+}
+
+// 当日实际下班时刻：实际末卡与公出/出差结束时间取较晚者
+function getEffectiveLastCard(record) {
+  const cardClock = formatClockTime(record && record.lastCard);
+  const cardMinutes = cardClock ? Number(cardClock.slice(0, 2)) * 60 + Number(cardClock.slice(3, 5)) : null;
+  const approvedEnd = Math.max(
+    getApprovedEndMinutes(record && record.publicOutTime) ?? -1,
+    getApprovedEndMinutes(record && record.businessTripTime) ?? -1
+  );
+  const approved = approvedEnd >= 0 ? approvedEnd : null;
+  if (cardMinutes === null && approved === null) return '';
+  if (cardMinutes === null) return `${String(Math.floor(approved / 60)).padStart(2, '0')}:${String(approved % 60).padStart(2, '0')}`;
+  if (approved === null || approved <= cardMinutes) return cardClock;
+  return `${String(Math.floor(approved / 60)).padStart(2, '0')}:${String(approved % 60).padStart(2, '0')}`;
+}
+
 function getRecordTimeRange(record) {
   if (record.restDayLabel) return '';
   const publicStart = record.publicOutTime ? record.publicOutTime.split('-')[0].trim() : '';
@@ -1236,7 +1269,7 @@ function getRecordTimeRange(record) {
   const start = [formatClockTime(publicStart), formatClockTime(tripStart), formatClockTime(record.firstCard)]
     .filter(Boolean)
     .sort()[0];
-  const end = formatClockTime(record.lastCard);
+  const end = getEffectiveLastCard(record);
   return start && end ? `${start}-${end}` : '';
 }
 
@@ -1424,10 +1457,10 @@ function displayResult(result) {
 
   const netSurplus = parseFloat(summary.netSurplus);
   const sign = netSurplus >= 0 ? '+' : '-';
-  const hmFormat = formatHoursToHM(netSurplus);
+  const hmFormat = formatHoursToHM(Math.abs(netSurplus));
   netSurplusEl.textContent = `${sign}${hmFormat}`;
   netSurplusEl.className = `stat-value ${netSurplus >= 0 ? 'positive' : 'negative'}`;
-  netSurplusEl.title = `${sign}${summary.netSurplus} 小时`;
+  netSurplusEl.title = `${sign}${Math.abs(netSurplus).toFixed(2)} 小时`;
 
   // 更新净富余卡片样式
   const surplusCard = document.getElementById('surplusCard');
@@ -1976,6 +2009,19 @@ async function executeAttendanceStats(config) {
     }).filter(Boolean);
   }
 
+  // 当日实际下班时刻：实际末卡与公出/出差结束时间取较晚者（注入页面时模块级函数不可用，故在此本地定义）
+  function getEffectiveLastCardForStats(record) {
+    const cardMinutes = parseTimeMinutes(record && record.lastCard);
+    const approvedIds = [
+      ...parseApprovedRanges(record && record.publicOutTime),
+      ...parseApprovedRanges(record && record.businessTripTime)
+    ].map(range => parseTimeMinutes(range.end)).filter(minutes => minutes !== null);
+    const approvedEnd = approvedIds.length > 0 ? Math.max(...approvedIds) : null;
+    if (cardMinutes === null && approvedEnd === null) return '';
+    const effective = cardMinutes === null ? approvedEnd : (approvedEnd === null ? cardMinutes : Math.max(cardMinutes, approvedEnd));
+    return `${String(Math.floor(effective / 60)).padStart(2, '0')}:${String(effective % 60).padStart(2, '0')}`;
+  }
+
   // 上班时间按当天最早的首卡、公出或出差开始时间计算，首末卡之间的午休也计入工作时长
   function getWorkStartMinutes(record) {
     const candidates = [
@@ -2393,7 +2439,7 @@ async function executeAttendanceStats(config) {
           todayRecord && todayRecord.businessTripTime
         ),
         lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
-        todayStandardHours: getDailyStandardHours(date, todayRecord && todayRecord.lastCard),
+        todayStandardHours: getDailyStandardHours(date, getEffectiveLastCardForStats(todayRecord || {})),
         source: 'api',
         reachable: apiResult.reachable,
         debug: apiResult.debug
@@ -3017,25 +3063,21 @@ async function executeAttendanceStats(config) {
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const totalWorkHours = uniqueRecords.reduce((s, r) => s + r.workHours, 0);
-  const totalPublicOutHours = uniqueRecords.reduce((s, r) => s + r.publicOutHours, 0);
-  const totalBusinessTripHours = uniqueRecords.reduce((s, r) => s + (r.businessTripHours || 0), 0);
   const parsedLeaveHours = uniqueRecords.reduce((s, r) => s + (r.leaveHours || 0), 0);
-  const workDays = uniqueRecords.filter(r => r.workHours > 0).length;
-  const publicOutDays = uniqueRecords.filter(r => r.publicOutHours > 0).length;
-  const businessTripDays = uniqueRecords.filter(r => (r.businessTripHours || 0) > 0).length;
-  const leaveDays = uniqueRecords.filter(r => r.leaveHours > 0 || (r.tags || []).some(tag => tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假')).length;
   const dateRange = uniqueRecords.length > 0 ? `${uniqueRecords[0].date} ~ ${uniqueRecords[uniqueRecords.length - 1].date}` : '无数据';
 
   let totalSurplus = 0, totalDeficit = 0, totalExpectedHours = 0;
   let totalLeaveHours = 0;
+  // 分项小计按每日口径拆分累计（同一天不跨项重复计入），保证分项小时之和等于总工时
+  let totalWorkHours = 0, totalPublicOutHours = 0, totalBusinessTripHours = 0;
+  let workDays = 0, publicOutDays = 0, businessTripDays = 0, leaveDays = 0;
   const dailyDetails = [];
   let holidayEveDays = [];
 
   uniqueRecords.forEach(r => {
     const restDayLabel = getRestDayLabel(r.date);
     const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-    const dailyStandard = roundHours(getDailyStandardHours(r.date, r.lastCard));
+    const dailyStandard = roundHours(getDailyStandardHours(r.date, getEffectiveLastCardForStats(r)));
     const cardHours = calculateAttendanceMinutes(r) / 60;
     const workHours = cardHours > 0 ? cardHours : r.workHours;
     // 公出/出差替换打卡区间时不能重复计入；没有打卡时它们仍是有效出勤。
@@ -3050,6 +3092,15 @@ async function executeAttendanceStats(config) {
     const deficit = diff < 0 ? Math.abs(diff) : 0;
     if (dailyTotal > 0) {
       totalSurplus += surplus; totalDeficit += deficit; totalExpectedHours += dailyStandard; totalLeaveHours += leaveHours;
+      // 公出/出差/请假优先占用当天工时，余额才算打卡，避免打卡时长与审批时长重复相加
+      const publicOutPart = Math.min(roundHours(r.publicOutHours || 0), dailyTotal);
+      const tripPart = Math.min(roundHours(r.businessTripHours || 0), roundHours(dailyTotal - publicOutPart));
+      const leavePart = Math.min(leaveHours, Math.max(roundHours(dailyTotal - publicOutPart - tripPart), 0));
+      const workPart = Math.max(roundHours(dailyTotal - publicOutPart - tripPart - leavePart), 0);
+      if (workPart > 0) { totalWorkHours += workPart; workDays++; }
+      if (publicOutPart > 0) { totalPublicOutHours += publicOutPart; publicOutDays++; }
+      if (tripPart > 0) { totalBusinessTripHours += tripPart; businessTripDays++; }
+      if (leavePart > 0) leaveDays++;
       if (holidayEve) holidayEveDays.push({ date: r.date, name: holidayEve });
       dailyDetails.push({ ...r, leaveHours, dailyTotal, dailyStandard, holidayEve, restDayLabel, surplus, deficit });
     }
@@ -3077,7 +3128,7 @@ async function executeAttendanceStats(config) {
       ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
       : null,
     todayStandardHours: todayInTargetRange
-      ? getDailyStandardHours(todayDate, todayRecord && todayRecord.lastCard)
+      ? getDailyStandardHours(todayDate, getEffectiveLastCardForStats(todayRecord || {}))
       : null,
     config: {
       standardHoursPerDay: STANDARD_HOURS,
