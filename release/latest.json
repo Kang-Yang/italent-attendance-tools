@@ -1,14 +1,16 @@
 {
-  "version": "1.0.18",
-  "packageUrl": "release/italent-attendance-tools-v1.0.18.zip",
-  "sha256": "91c52cbd34cf3ef9692f9c649b6c7cc7a93cafa100086402e3376aa10561fb7c",
+  "version": "1.0.19",
+  "packageUrl": "release/italent-attendance-tools-v1.0.19.zip",
+  "sha256": "b38a2ab4ec0273462d0966931eaa73a3c454afaa7f82d324382a77e6faf11847",
   "notes": [
-    "修复缺勤/富余时长显示少 5 分钟：小时转「Xh Ym」时小数两位直接作为分钟（5.12 → 5h12m，不再按 ×60 四舍五入成 5h7m）"
+    "公出/出差结束时间晚于实际末卡时，以较晚时刻判定当日标准工时：末卡 12:56 但公出到 18:26 按 9 小时标准（不再按午休档 8 小时多算 1 小时富余）",
+    "汇总分项按每日口径拆分累计：打卡/公出/出差/请假小时之和与总工时、出勤天数对平，同一天的公出不再与打卡时长重复计入",
+    "小时转时分分钟满 60 向小时进位（0.73 → 1h13m，净富余 2.71 → 3h11m），净富余为负时不再出现双负号"
   ],
   "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.18.zip",
-    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.18.zip"
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.19.zip"
   ]
 }
