@@ -1,16 +1,19 @@
 {
-  "version": "1.0.19",
-  "packageUrl": "release/italent-attendance-tools-v1.0.19.zip",
-  "sha256": "b38a2ab4ec0273462d0966931eaa73a3c454afaa7f82d324382a77e6faf11847",
+  "version": "1.0.20",
+  "packageUrl": "release/italent-attendance-tools-v1.0.20.zip",
+  "sha256": "0422b2f5cd15582dd8914eabaf5722d2a43f510d5006a0060f442dfadd3242f7",
   "notes": [
-    "公出/出差结束时间晚于实际末卡时，以较晚时刻判定当日标准工时：末卡 12:56 但公出到 18:26 按 9 小时标准（不再按午休档 8 小时多算 1 小时富余）",
-    "汇总分项按每日口径拆分累计：打卡/公出/出差/请假小时之和与总工时、出勤天数对平，同一天的公出不再与打卡时长重复计入",
-    "小时转时分分钟满 60 向小时进位（0.73 → 1h13m，净富余 2.71 → 3h11m），净富余为负时不再出现双负号"
+    "考勤统计改为按分钟累计再换算：总工时、分项工时与应出勤按整数分钟累加，消除逐日四舍五入的累积误差（12 月总工时 182.71 → 182.70）",
+    "缺勤时长统一按考勤系统缺勤列口径折算为分钟（小数两位直接当时分，如 5.12 → 312m），工作时长仍以小数两位小时展示；富余/净富余改用真实钟表分钟（+22m、2h42m），不再出现 +37m 这类误差",
+    "加班时段计入当日工时并新增「加班: X 天 / X 小时」汇总行；公出/出差/加班与首末卡取区间并集，重叠不重复计时，缺卡时由已通过的审批时段兜底",
+    "旷工、漏首次卡、漏末次卡、补签无工时等无打卡时长的工作日不再漏行，仍计入应出勤并产生满额缺勤；未来日期不参与统计",
+    "半天请假按审批时段计算，不再用「标准 − 已出勤」倒推；出勤天数只统计有工时的天数",
+    "去除复制报告中多余的「缺勤合计」行，净富余已完整体现缺勤"
   ],
   "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.19.zip",
-    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.19.zip"
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.20.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.20.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.20.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.20.zip"
   ]
 }
