@@ -114,14 +114,15 @@ function createAttendanceReport(result) {
       ${reportSource}
       return createAttendanceReport(result);
     })`,
-    { formatHoursToHM }
+    { formatMinutesToHM }
   )(result);
 }
 
 // 与 src/popup.js 保持同一实现，避免测试用旧口径掩盖回归
-const formatHoursToHM = vm.runInNewContext(`(${extractFunction('formatHoursToHM')})`);
+const formatMinutesToHM = vm.runInNewContext(`(${extractFunction('formatMinutesToHM')})`);
+const formatMinutesCn = vm.runInNewContext(`(${extractFunction('formatMinutesCn')})`);
 
-function renderNetSurplus(netSurplus) {
+function renderNetSurplus(summary) {
   const els = { totalHours: {}, workDays: {}, expectedHours: {}, netSurplus: {} };
   const sandbox = {
     hideCopyFeedback() {},
@@ -129,11 +130,11 @@ function renderNetSurplus(netSurplus) {
     workDaysEl: els.workDays,
     expectedHoursEl: els.expectedHours,
     netSurplusEl: els.netSurplus,
-    formatHoursToHM,
+    formatMinutesToHM,
     renderDailyDetails() {},
     resultCard: { classList: { add() {} } },
     document: { getElementById: () => ({ className: '' }) },
-    __summary: netSurplus
+    __summary: summary
   };
   vm.runInNewContext(`${extractFunction('displayResult')}; displayResult({ summary: __summary, records: [] });`, sandbox);
   return els.netSurplus;
@@ -189,28 +190,42 @@ async function runCase(name, rows, verify) {
 
 async function main() {
   [
-    [5.12, '5h12m'],
-    [-5.12, '-5h12m'],
-    [9.73, '10h13m'],
-    [2.71, '3h11m'],
-    [0.6, '1h'],
-    [0.05, '5m'],
+    [22, '22m'],
+    [44, '44m'],
+    [60, '1h'],
+    [132, '2h12m'],
+    [150, '2h30m'],
+    [-162, '-2h42m'],
+    [307, '5h7m'],
+    [312, '5h12m'],
+    [540, '9h'],
     [0, '0m']
   ].forEach(([input, expected]) => {
-    const actual = formatHoursToHM(input);
-    if (actual !== expected) throw new Error(`formatHoursToHM(${input}) 期望 ${expected}，实际 ${actual}`);
-    console.log(`PASS 时长格式化 ${input} -> ${expected}`);
+    const actual = formatMinutesToHM(input);
+    if (actual !== expected) throw new Error(`formatMinutesToHM(${input}) 期望 ${expected}，实际 ${actual}`);
+    console.log(`PASS 分钟格式化 ${input} -> ${expected}`);
   });
 
-  const negativeNet = renderNetSurplus({ netSurplus: '-2.71', grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
-  if (negativeNet.textContent !== '-3h11m' || negativeNet.title !== '-2.71 小时') {
+  [
+    [307, '5小时7分钟'],
+    [540, '9小时'],
+    [5, '5分钟'],
+    [0, '0分钟']
+  ].forEach(([input, expected]) => {
+    const actual = formatMinutesCn(input);
+    if (actual !== expected) throw new Error(`formatMinutesCn(${input}) 期望 ${expected}，实际 ${actual}`);
+    console.log(`PASS 分钟中文格式化 ${input} -> ${expected}`);
+  });
+
+  const negativeNet = renderNetSurplus({ netSurplus: '-2.70', netSurplusMinutes: -162, grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
+  if (negativeNet.textContent !== '-2h42m' || negativeNet.title !== '-162 分钟') {
     throw new Error(`负净富余显示错误: ${JSON.stringify(negativeNet)}`);
   }
-  const positiveNet = renderNetSurplus({ netSurplus: '2.71', grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
-  if (positiveNet.textContent !== '+3h11m') {
+  const positiveNet = renderNetSurplus({ netSurplus: '2.70', netSurplusMinutes: 162, grandTotalHours: '0', totalActiveDays: 0, expectedHours: '0' });
+  if (positiveNet.textContent !== '+2h42m' || positiveNet.title !== '+162 分钟') {
     throw new Error(`正净富余显示错误: ${JSON.stringify(positiveNet)}`);
   }
-  console.log('PASS 净富余负值不出现双负号');
+  console.log('PASS 净富余按真实分钟显示且负值不出现双负号');
 
   const testDate = currentMonthDate(28);
   const mixedDate = currentMonthDate(27);
@@ -306,6 +321,58 @@ async function main() {
     }
   );
 
+  // 富余按真实钟表分钟：09:24-18:46 = 9h22m，超出标准 9h 的 22 分钟
+  await runCase(
+    '打卡富余按真实分钟计算',
+    [createDateRow(
+      testDate,
+      '',
+      `${testDate} 09:24:00`,
+      `${testDate} 18:46:00`
+    )],
+    result => {
+      const record = result.records.find(row => row.date === testDate);
+      if (!record || record.surplusMinutes !== 22 || record.surplus !== 0.37) {
+        throw new Error(`真实分钟富余错误: ${JSON.stringify(record)}`);
+      }
+      if (result.summary.netSurplusMinutes !== 22) {
+        throw new Error(`净富余分钟错误: ${JSON.stringify(result.summary)}`);
+      }
+      const line = createAttendanceReport(result)
+        .split('\n')
+        .find(item => item.startsWith(testDate));
+      if (!line || !line.includes('9.37h') || !line.includes('+22m')) {
+        throw new Error(`报告未显示真实富余分钟: ${line || '缺少每日明细'}`);
+      }
+    }
+  );
+
+  // 真实钟表不足 9h（8h57m，差 3 分钟），富余记 0、净富余为负，缺勤仍按系统口径 8.95-9=-0.05 → -5m
+  await runCase(
+    '打卡不足时富余归零且缺勤保持系统口径',
+    [createDateRow(
+      testDate,
+      '',
+      `${testDate} 09:38:00`,
+      `${testDate} 18:35:00`
+    )],
+    result => {
+      const record = result.records.find(row => row.date === testDate);
+      if (!record || record.surplusMinutes !== 0 || record.deficitMinutes !== 5 || record.clockDeficitMinutes !== 3 || record.deficit !== 0.05) {
+        throw new Error(`不足工时明细错误: ${JSON.stringify(record)}`);
+      }
+      if (result.summary.netSurplusMinutes !== -3) {
+        throw new Error(`负净富余分钟错误: ${JSON.stringify(result.summary)}`);
+      }
+      const line = createAttendanceReport(result)
+        .split('\n')
+        .find(item => item.startsWith(testDate));
+      if (!line || !line.includes('-5m')) {
+        throw new Error(`缺勤未按系统口径显示: ${line || '缺少每日明细'}`);
+      }
+    }
+  );
+
   // 外部节假日数据覆盖内置表：休息日标准工时归零，节前一天提前下班
   const holidayOffDate = currentMonthDate(15);
   const holidayEveDate = currentMonthDate(14);
@@ -333,6 +400,243 @@ async function main() {
     throw new Error(`节前提前下班规则未生效: ${JSON.stringify(holidayEveRecord)}`);
   }
   console.log('PASS 外部节假日数据覆盖内置表');
+
+  // ===== 各类考勤状态矩阵 =====
+  const apiRow = (date, remark, firstCard, lastCard, workPeriod, extra = {}) => ({
+    SwipingCardDate: cell(date),
+    WorkPeriod: cell(String(workPeriod || '0')),
+    RetroactiveRemark: cell(remark || ''),
+    ApprovalStatus: cell(extra.approvalStatus || ''),
+    ActualForFirstCard: cell(firstCard || ''),
+    ActualForLastCard: cell(lastCard || ''),
+    ...extra.fields
+  });
+  const at = (date, time) => `${date} ${time}:00`;
+  const runApi = async rows => {
+    currentRows = rows;
+    const result = await executeAttendanceStats({ autoCurrentMonth: true, includeToday: true });
+    if (!result || result.error) throw new Error(`统计失败: ${JSON.stringify(result)}`);
+    return result;
+  };
+  const expectCase = (name, actual, expected) => {
+    Object.keys(expected).forEach(key => {
+      if (actual[key] !== expected[key]) {
+        throw new Error(`${name}: ${key} 期望 ${expected[key]}，实际 ${actual[key]}（${JSON.stringify(actual)}）`);
+      }
+    });
+    console.log('PASS ' + name);
+  };
+
+  // 1) 正常打卡
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:00'), at(d, '18:00'), '9.00')]);
+    const rec = r.records[0];
+    expectCase('正常打卡 09:00-18:00', rec, {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 2) 迟到（早晚整体后移，满 9h 不扣）
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:30'), at(d, '18:30'), '9.00')]);
+    expectCase('迟到 09:30-18:30 满 9h 不扣', r.records[0], {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 3) 早退
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:00'), at(d, '16:00'), '7.00')]);
+    expectCase('早退 09:00-16:00 缺勤 120 分钟', r.records[0], {
+      dailyTotal: 7, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 120, deficit: 2
+    });
+  }
+
+  // 4) 午休档末卡 09:12-12:05（截图行）：8h 标准，系统口径缺勤 312 分钟
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:12'), at(d, '12:05'), '2.88')]);
+    expectCase('午休档 09:12-12:05', r.records[0], {
+      dailyTotal: 2.88, dailyStandard: 8, surplusMinutes: 0, deficitMinutes: 312, deficit: 5.12
+    });
+    if (r.summary.totalDeficitMinutes !== 312) throw new Error('汇总缺勤分钟应为 312: ' + r.summary.totalDeficitMinutes);
+  }
+
+  // 5) 12:00 整归午休档（8h）
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:00'), at(d, '12:00'), '3.00')]);
+    expectCase('12:00 整末卡归 8h 档', r.records[0], {
+      dailyStandard: 8, deficitMinutes: 300
+    });
+  }
+
+  // 6) 13:00 整归 9h 档
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:00'), at(d, '13:00'), '4.00')]);
+    expectCase('13:00 整末卡归 9h 档', r.records[0], {
+      dailyStandard: 9, deficitMinutes: 300
+    });
+  }
+
+  // 7) 公出全天（无卡）
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '公出 09:00-18:00 [已通过]', '', '', '0')]);
+    expectCase('公出全天无卡', r.records[0], {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 8) 出差全天（无卡）
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '出差 09:00-18:00 [已通过]', '', '', '0')]);
+    expectCase('出差全天无卡', r.records[0], {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 9) 全天年假
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '年假 09:00-18:00 [已通过]', '', '', '0')]);
+    expectCase('全天年假无卡', r.records[0], {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 10) 半天年假 + 下午打卡：年假 09:00-12:00 = 180 分钟，下午打卡 13:00-18:00 = 300 分钟，合计 480 = 8h，缺勤 60 分钟
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '年假 09:00-12:00 [已通过]', at(d, '13:00'), at(d, '18:00'), '5.00')]);
+    expectCase('半天年假+下午打卡', r.records[0], {
+      dailyTotal: 8, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 60
+    });
+  }
+
+  // 11) 半天年假且下午没打卡：只有审批 3h，缺勤 360 分钟
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '年假 09:00-12:00 [已通过]', '', '', '0')]);
+    expectCase('半天年假下午没卡', r.records[0], {
+      dailyTotal: 3, dailyStandard: 9, deficitMinutes: 360
+    });
+  }
+
+  // 12) 补签有 WorkPeriod
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '补签 [已通过]', '', '', '9.20')]);
+    expectCase('补签 WorkPeriod=9.20', r.records[0], {
+      dailyTotal: 9.2, dailyStandard: 9, surplusMinutes: 12, deficitMinutes: 0
+    });
+  }
+
+  // 13) 补签但 WorkPeriod=0（无卡）：不再是 0 工时，而是满额缺勤 540 分钟
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '补签 [已通过]', '', '', '0')]);
+    expectCase('补签 WorkPeriod=0 记满额缺勤', r.records[0], {
+      dailyTotal: 0, dailyStandard: 9, deficitMinutes: 540
+    });
+    if (r.summary.totalActiveDays !== 0) throw new Error('无工时不应计出勤天数: ' + r.summary.totalActiveDays);
+  }
+
+  // 14) 加班单独时段（与打卡区间不重叠）
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '加班 19:00-21:00 [已通过]', at(d, '09:00'), at(d, '18:00'), '9.00')]);
+    expectCase('加班 19:00-21:00 计入工时与富余', r.records[0], {
+      dailyTotal: 11, dailyStandard: 9, surplusMinutes: 120, deficitMinutes: 0
+    });
+    if (r.summary.overtimeHours !== '2.00' || r.summary.overtimeDays !== 1) {
+      throw new Error('加班汇总错误: ' + JSON.stringify(r.summary));
+    }
+  }
+
+  // 15) 休息日加班（周六）
+  {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    // 找本月第一个周六
+    let sat = 1;
+    while (new Date(year, now.getMonth(), sat).getDay() !== 6) sat++;
+    const d = `${year}-${month}-${String(sat).padStart(2, '0')}`;
+    currentRows = [apiRow(d, '', at(d, '09:00'), at(d, '15:00'), '6.00')];
+    const r = await executeAttendanceStats({ autoCurrentMonth: true, includeToday: true });
+    expectCase('休息日加班 09:00-15:00', r.records[0], {
+      dailyTotal: 6, dailyStandard: 0, surplusMinutes: 360, deficitMinutes: 0
+    });
+  }
+
+  // 16) 旷工/缺卡：无卡无审批 → 计入应出勤 + 满额缺勤 540 分钟
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', '', '', '0')]);
+    expectCase('旷工无卡记满额缺勤', r.records[0], {
+      dailyTotal: 0, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 540
+    });
+    if (r.summary.expectedHours !== '9.00' || r.summary.totalDeficitMinutes !== 540) {
+      throw new Error('旷工未计入应出勤/缺勤: ' + JSON.stringify(r.summary));
+    }
+  }
+
+  // 17) 只有首卡漏末卡
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', at(d, '09:12'), '', '0')]);
+    expectCase('只有首卡漏末卡', r.records[0], {
+      dailyTotal: 0, dailyStandard: 9, deficitMinutes: 540
+    });
+  }
+
+  // 18) 只有末卡漏首卡
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', '', at(d, '18:00'), '0')]);
+    expectCase('只有末卡漏首卡', r.records[0], {
+      dailyTotal: 0, dailyStandard: 9, deficitMinutes: 540
+    });
+  }
+
+  // 19) 补签状态列通过 + 无备注
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '', '', '', '9.00', { approvalStatus: '通过' })]);
+    expectCase('补签状态列通过按 WorkPeriod 计', r.records[0], {
+      dailyTotal: 9, dailyStandard: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 20) 公出覆盖末卡：打卡 09:26-12:56，公出 09:26-18:26（已通过）→ 并集 09:26-18:26 = 9.00h，按 9h 档，无富余无缺勤
+  {
+    const d = currentMonthDate(10);
+    const r = await runApi([apiRow(d, '公出 09:26-18:26 [已通过]', at(d, '09:26'), at(d, '12:56'), '0')]);
+    expectCase('公出覆盖末卡 09:26-18:26', r.records[0], {
+      dailyStandard: 9, dailyTotal: 9, surplusMinutes: 0, deficitMinutes: 0
+    });
+  }
+
+  // 21) 未来日期不参与统计（不会把未到的日子当旷工）
+  {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const nextMonth = new Date(year, now.getMonth() + 1, 1);
+    const future = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-15`;
+    currentRows = [apiRow(future, '', '', '', '0')];
+    const r = await executeAttendanceStats({ autoCurrentMonth: true, includeToday: true });
+    if (r.records.length !== 0 || r.summary.totalDeficitMinutes !== 0) {
+      throw new Error('未来日期不应参与统计: ' + JSON.stringify(r.summary));
+    }
+    console.log('PASS 未来日期不参与统计');
+  }
 }
 
 main().catch(error => {
