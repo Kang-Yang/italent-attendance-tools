@@ -1,19 +1,15 @@
 {
-  "version": "1.0.21",
-  "packageUrl": "release/italent-attendance-tools-v1.0.21.zip",
-  "sha256": "9b400f5eb5f2fd3e991f3bb0fdfd4de390ff9d871002c43e0f4c21f7bace50ed",
+  "version": "1.0.22",
+  "packageUrl": "release/italent-attendance-tools-v1.0.22.zip",
+  "sha256": "948f3cbb2cc92f16250d06f462cebec612c1092ef47bb1e77eadaa7de227e59a",
   "notes": [
-    "按实际分钟计算缺勤和富余，修正午休打卡后漏算加班的问题",
-    "复制报告保留逐日 HRIS系统工作时长、缺勤时长与插件计算值的数据核对明细；全天公出/出差且 HRIS 未计入工时时明确标注“未计入”，不再误报为工时差额；数据核对按工作时长、缺勤时长分行展示",
-    "多段审批逐段显示，打卡、请假和外出等重叠时段只算一次",
-    "每日明细左侧只显示日期与周几，标签移至右侧；前两个标签常驻，其余折叠为 +N，悬停或聚焦时在同一行向左展开分类色标签，不增加行高、不遮挡相邻行；单标签与较长的富余或缺勤信息保持一行；时间范围合并打卡与已通过的审批时段，补签只补缺失的首末卡时刻",
-    "刷新今日首卡时沿用自定义工时和调休设置",
-    "统计卡片和报告的顺序一致，报告注明午休，净富余只显示时分"
+    "缺勤时长统一按 XhYm 显示：每日明细、复制报告与数据核对同考勤系统口径（如 312 分钟显示 5h12m）",
+    "优化在线更新速度：版本检查、安装包下载与文件写回并行处理，缩短等待时间"
   ],
   "sources": [
-    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.21.zip",
-    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.21.zip",
-    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.21.zip",
-    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.21.zip"
+    "https://cdn.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.22.zip",
+    "https://fastly.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.22.zip",
+    "https://gcore.jsdelivr.net/gh/Kang-Yang/italent-attendance-tools@master/release/italent-attendance-tools-v1.0.22.zip",
+    "https://raw.githubusercontent.com/Kang-Yang/italent-attendance-tools/master/release/italent-attendance-tools-v1.0.22.zip"
   ]
 }
