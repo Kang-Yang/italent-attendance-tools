@@ -541,7 +541,7 @@ async function main() {
     if (r.summary.totalDeficitMinutes !== 312) throw new Error('汇总缺勤分钟应为 312: ' + r.summary.totalDeficitMinutes);
     if (r.summary.netSurplusMinutes !== -312) throw new Error('净富余应为 -312: ' + r.summary.netSurplusMinutes);
     const line = createAttendanceReport(r).split('\n').find(item => item.startsWith(d));
-    if (!line || !line.includes('2.80h') || line.includes('2.88h') || line.includes('有效') || !line.includes('-312m')) {
+    if (!line || !line.includes('2.80h') || line.includes('2.88h') || line.includes('有效') || !line.includes('-5h12m')) {
       throw new Error('午休档报告行应只显示有效工时: ' + (line || '缺少每日明细'));
     }
   }
@@ -655,7 +655,7 @@ async function main() {
       if (!report.includes('  [数据核对]\n    工作时长：HRIS系统 未计入（全天出差） / 插件 9h（正常）') || report.includes('差 -9h')) {
         throw new Error('全天出差复制报告未正确标注 HRIS 未计入: ' + report);
       }
-      if (!rawWorkPeriod && !report.includes('缺勤时长：HRIS系统 未返回 / 插件 0 分钟')) {
+      if (!rawWorkPeriod && !report.includes('缺勤时长：HRIS系统 未返回 / 插件 0m')) {
         throw new Error('HRIS 工时为空且缺勤未返回时核对文案不完整: ' + report);
       }
     }
@@ -667,7 +667,7 @@ async function main() {
       systemAbsenceMinutes: 0, absenceDifferenceMinutes: 0, expectedFieldWorkOmission: true
     });
     const reportAbsence = createAttendanceReport(rAbsence);
-    if (!reportAbsence.includes('  [数据核对]\n    工作时长：HRIS系统 未计入（全天出差） / 插件 9h（正常）\n    缺勤时长：HRIS系统 0 分钟 / 插件 0 分钟（一致）')) {
+    if (!reportAbsence.includes('  [数据核对]\n    工作时长：HRIS系统 未计入（全天出差） / 插件 9h（正常）\n    缺勤时长：HRIS系统 0m / 插件 0m（一致）')) {
       throw new Error('全天出差且 HRIS 缺勤为 0 时对账文案错误: ' + reportAbsence);
     }
   }
@@ -820,7 +820,7 @@ async function main() {
     });
     const line = createAttendanceReport(r).split('\n').find(item => item.startsWith(d));
     if (!line || !line.includes('[补签 12:05]') || !line.includes('09:12-12:05') ||
-        !line.includes('2.80h') || !line.includes('-312m') || line.includes('2.88h')) {
+        !line.includes('2.80h') || !line.includes('-5h12m') || line.includes('2.88h')) {
       throw new Error('午休补签报告行错误: ' + (line || '缺少每日明细'));
     }
   }
@@ -843,7 +843,7 @@ async function main() {
       dailyStandard: 8, surplusMinutes: 0, deficitMinutes: 312
     });
     const line = createAttendanceReport(r).split('\n').find(item => item.startsWith(d));
-    if (!line || !line.includes('09:12-12:05') || !line.includes('2.80h') || !line.includes('-312m')) {
+    if (!line || !line.includes('09:12-12:05') || !line.includes('2.80h') || !line.includes('-5h12m')) {
       throw new Error('早公出叠加午休补签报告行错误: ' + (line || '缺少每日明细'));
     }
   }
@@ -1225,7 +1225,7 @@ async function main() {
     });
     if (r.debug === undefined && r.config.dataSource !== 'api') throw new Error('应为接口来源');
     const report = createAttendanceReport(r);
-    if (!report.includes('每日明细:') || !report.includes('[数据核对]\n    工作时长：HRIS系统 8h43m / 插件 8h43m（一致）\n    缺勤时长：HRIS系统 17 分钟 / 插件 17 分钟（一致）')) {
+    if (!report.includes('每日明细:') || !report.includes('[数据核对]\n    工作时长：HRIS系统 8h43m / 插件 8h43m（一致）\n    缺勤时长：HRIS系统 17m / 插件 17m（一致）')) {
       throw new Error('12-29 复制报告缺少逐日对账明细: ' + report);
     }
     const html = renderDetailRecord(r.records[0]);
@@ -1235,7 +1235,7 @@ async function main() {
     if (!html.includes('detail-hours-main') || !html.includes('8.72h · 09:31-18:14') || html.includes('detail-record-time')) {
       throw new Error('12-29 普通打卡行未统一到右侧工时与时间范围: ' + html);
     }
-    if (!html.includes('title="缺勤 17分钟"') || !html.includes('aria-label="缺勤 17分钟"')) {
+    if (!html.includes('title="缺勤 17m"') || !html.includes('aria-label="缺勤 17m"')) {
       throw new Error('12-29 缺勤标签悬浮提示未恢复: ' + html);
     }
   }
@@ -1255,7 +1255,7 @@ async function main() {
       workHoursDifferenceMinutes: -330, absenceDifferenceMinutes: 0
     });
     const report = createAttendanceReport(r);
-    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 3h30m / 插件 9h（差 -5h30m）\n    缺勤时长：HRIS系统 0 分钟 / 插件 0 分钟（一致）')) {
+    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 3h30m / 插件 9h（差 -5h30m）\n    缺勤时长：HRIS系统 0m / 插件 0m（一致）')) {
       throw new Error('12-08 复制报告缺少逐日对账差额: ' + report);
     }
   }
@@ -1278,8 +1278,16 @@ async function main() {
       throw new Error('12-22 接口原始文本未保留: ' + JSON.stringify(r.records[0]));
     }
     const report = createAttendanceReport(r);
-    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 2h53m / 插件 2h48m（差 +5m）\n    缺勤时长：HRIS系统 312 分钟 / 插件 312 分钟（一致）')) {
+    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 2h53m / 插件 2h48m（差 +5m）\n    缺勤时长：HRIS系统 5h12m / 插件 5h12m（一致）')) {
       throw new Error('12-22 复制报告缺少逐日对账明细: ' + report);
+    }
+    const detailLine = report.split('\n').find(line => line.startsWith(d));
+    if (!detailLine || !detailLine.endsWith(' -5h12m') || detailLine.includes('-312m')) {
+      throw new Error('12-22 缺勤在复制报告明细行未显示为 5h12m: ' + (detailLine || '缺少每日明细'));
+    }
+    const detailHtml = renderDetailRecord(r.records[0]);
+    if (!detailHtml.includes('title="缺勤 5h12m"') || !detailHtml.includes('aria-label="缺勤 5h12m"') || !detailHtml.includes('>-5h12m</span>') || detailHtml.includes('title="缺勤 5小时12分钟"')) {
+      throw new Error('12-22 缺勤在每日明细标签或悬停提示中未显示为 5h12m: ' + detailHtml);
     }
   }
 
@@ -1298,7 +1306,7 @@ async function main() {
       workHoursDifferenceMinutes: 0, absenceDifferenceMinutes: -3
     });
     const report = createAttendanceReport(r);
-    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 8h57m / 插件 8h57m（一致）\n    缺勤时长：HRIS系统 0 分钟 / 插件 3 分钟（差 -3m）')) {
+    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 8h57m / 插件 8h57m（一致）\n    缺勤时长：HRIS系统 0m / 插件 3m（差 -3m）')) {
       throw new Error('12-16 复制报告缺少逐日对账明细: ' + report);
     }
     const html = renderDetailRecord(r.records[0]);
@@ -1440,7 +1448,7 @@ async function main() {
       SystemWorkHoursMinutes: 523, workedMinutes: 523, surplusMinutes: 0, deficitMinutes: 17,
       tags: ['公出'], times: [], firstCard: '09:31', lastCard: '18:14', publicOutTime: ''
     });
-    if (!withDeficit.includes('title="缺勤 17分钟"') || !withDeficit.includes('aria-label="缺勤 17分钟"') || !withDeficit.includes('>-17m</span>')) {
+    if (!withDeficit.includes('title="缺勤 17m"') || !withDeficit.includes('aria-label="缺勤 17m"') || !withDeficit.includes('>-17m</span>')) {
       throw new Error('缺勤标签的 title 或 aria-label 丢失：' + withDeficit);
     }
     console.log('PASS 每日明细标签右侧展示：0/1/2/3/6 个标签、+N、分类色与可访问属性');
@@ -1471,7 +1479,7 @@ async function main() {
       systemAbsenceMinutes: null, deficitMinutes: 300, absenceDifferenceMinutes: null
     });
     const report = createAttendanceReport(r);
-    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 3h / 插件 3h（一致）\n    缺勤时长：HRIS系统 未返回 / 插件 300 分钟')) {
+    if (!report.includes('[数据核对]\n    工作时长：HRIS系统 3h / 插件 3h（一致）\n    缺勤时长：HRIS系统 未返回 / 插件 5h')) {
       throw new Error('缺勤列缺失未在逐日对账中标注: ' + report);
     }
     const html = renderDetailRecord(r.records[0]);
