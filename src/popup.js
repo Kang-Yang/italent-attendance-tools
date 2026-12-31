@@ -1387,12 +1387,13 @@ function renderDetailRecord(r) {
     hoursInfo = `<span title="${safeBreakdown}">${hoursText}</span>`;
   }
 
-  // 富余与缺勤同源：都由分钟差值得出，显示为真实分钟
+  // 富余与缺勤同源：由分钟差值统一显示为 XhYm，缺勤与系统保持一致
   let surplusInfo = '';
   if (r.surplusMinutes > 0) {
     surplusInfo = `<span class="tag tag-positive" title="富余 ${formatMinutesCn(r.surplusMinutes)}" aria-label="富余 ${formatMinutesCn(r.surplusMinutes)}">+${formatMinutesToHM(r.surplusMinutes)}</span>`;
   } else if (r.deficitMinutes > 0) {
-    surplusInfo = `<span class="tag tag-negative" title="缺勤 ${formatMinutesCn(r.deficitMinutes)}" aria-label="缺勤 ${formatMinutesCn(r.deficitMinutes)}">-${r.deficitMinutes}m</span>`;
+    const deficitHM = formatMinutesToHM(r.deficitMinutes);
+    surplusInfo = `<span class="tag tag-negative" title="缺勤 ${deficitHM}" aria-label="缺勤 ${deficitHM}">-${deficitHM}</span>`;
   }
 
   const difference = surplusInfo
@@ -1633,7 +1634,7 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
     let line = `${r.date} ${r.weekday}${tagText}: ${formatRecordAttendanceHours(r)}`;
     if (timeRange) line += ` ${timeRange}`;
     if (r.surplusMinutes > 0) line += ` +${formatMinutesToHM(r.surplusMinutes)}`;
-    else if (r.deficitMinutes > 0) line += ` -${r.deficitMinutes}m`;
+    else if (r.deficitMinutes > 0) line += ` -${formatMinutesToHM(r.deficitMinutes)}`;
     report += line + '\n';
     if (Number.isFinite(r.systemWorkHoursMinutes) || Number.isFinite(r.systemAbsenceMinutes) || r.expectedFieldWorkOmission) {
       const expectedFieldWorkOmission = Boolean(r.expectedFieldWorkOmission || (r.fullDayFieldWorkLabel && (!Number.isFinite(r.systemWorkHoursMinutes) || r.systemWorkHoursMinutes === 0)));
@@ -1645,8 +1646,8 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
         : '未返回';
       const workDiff = Number.isFinite(r.workHoursDifferenceMinutes) && !expectedFieldWorkOmission
         ? formatDiffLabel(r.workHoursDifferenceMinutes) : '';
-      const absenceSystem = Number.isFinite(r.systemAbsenceMinutes) ? r.systemAbsenceMinutes + ' 分钟' : '未返回';
-      const absencePlugin = Number.isFinite(r.deficitMinutes) ? r.deficitMinutes + ' 分钟' : '未返回';
+      const absenceSystem = Number.isFinite(r.systemAbsenceMinutes) ? formatMinutesToHM(r.systemAbsenceMinutes) : '未返回';
+      const absencePlugin = Number.isFinite(r.deficitMinutes) ? formatMinutesToHM(r.deficitMinutes) : '未返回';
       const absenceDiff = Number.isFinite(r.absenceDifferenceMinutes)
         ? formatDiffLabel(r.absenceDifferenceMinutes) : '';
       report += '  [数据核对]\n';
