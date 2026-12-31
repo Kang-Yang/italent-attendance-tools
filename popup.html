@@ -666,7 +666,8 @@
 
     /* ========== 明细列表 ========== */
     .detail-list {
-      max-height: 200px;
+      max-height: min(400px, calc(100vh - 150px));
+      min-height: 180px;
       overflow-y: auto;
       border: 1px solid var(--border-color);
       border-radius: var(--radius-md);
@@ -692,10 +693,11 @@
 
     .detail-item {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) max-content;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
+      grid-template-columns: 109px minmax(0, 1fr);
+      grid-template-areas: "date hours";
+      align-items: start;
+      gap: 6px;
+      padding: 9px 10px;
       background: var(--bg-card);
       border-bottom: 1px solid var(--border-color);
       transition: background 0.15s ease;
@@ -718,86 +720,131 @@
     }
 
     .detail-date {
-      font-size: 13px;
+      grid-area: date;
+      display: block;
+      width: 109px;
       color: var(--text-secondary);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-    }
-
-    .detail-date-column {
-      display: flex;
-      min-width: 0;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 4px;
-    }
-
-    .detail-date-actions {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 5px;
-      align-items: start;
-    }
-
-    .detail-date-main {
-      white-space: nowrap;
-    }
-
-    .detail-record-time {
-      color: var(--text-muted);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-
-    .detail-tag-row {
-      display: flex;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 5px;
-      width: 100%;
-      min-width: 0;
-    }
-
-    .detail-tags {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      min-width: 0;
-      gap: 4px;
-    }
-
-    .detail-weekday {
-      color: var(--text-muted);
-      font-size: 12px;
-    }
-
-    .detail-hours {
       font-size: 13px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      display: flex;
-      justify-content: flex-end;
-      align-items: center;
-      gap: 6px;
       line-height: 1.5;
       white-space: nowrap;
     }
 
+    .detail-date-column {
+      display: block;
+      grid-area: date;
+      align-self: start;
+      min-width: 0;
+    }
+
+    .detail-date-main {
+      display: block;
+      white-space: nowrap;
+    }
+
+    .detail-tags {
+      display: inline-flex;
+      flex: 0 0 auto;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .detail-hours {
+      grid-area: hours;
+      display: flex;
+      flex-wrap: wrap-reverse;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      max-width: none;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+
+    .detail-hours-line {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
     .detail-hours-main {
       flex: 0 0 auto;
+      font-size: 13px;
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
 
     .detail-difference {
-      display: flex;
+      display: inline-flex;
+      flex: 0 0 auto;
     }
 
-    .detail-date > .tag {
-      flex-shrink: 0;
-      margin-left: 2px;
+    .detail-tags .tag,
+    .detail-hours-line .tag,
+    .detail-collapsed-tags .tag {
+      flex: 0 0 auto;
+    }
+
+    .detail-collapsed-tags {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
+      white-space: normal;
+    }
+
+    /* 展开时复用第二行左侧空白：日期和右侧信息留在原位，被折叠标签向左出现 */
+    .detail-item.is-open {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-areas:
+        "date hours"
+        "collapsed tags";
+      column-gap: 6px;
+      row-gap: 4px;
+      align-items: start;
+    }
+
+    .detail-item.is-open > .detail-date-column {
+      justify-self: start;
+      align-self: start;
+      width: 109px;
+    }
+
+    .detail-item.is-open > .detail-hours {
+      display: contents;
+    }
+
+    .detail-item.is-open > .detail-hours > .detail-hours-line {
+      grid-area: hours;
+      justify-self: end;
+      align-self: start;
+    }
+
+    .detail-item.is-open > .detail-hours > .detail-tags {
+      grid-area: tags;
+      justify-self: end;
+      align-self: start;
+    }
+
+    .detail-item.is-open > .detail-hours > .detail-collapsed-tags {
+      display: flex;
+      grid-area: collapsed;
+      justify-self: start;
+      align-self: start;
+      max-width: 100%;
     }
 
     /* ========== 标签样式 ========== */
@@ -849,6 +896,25 @@
     .tag-overtime {
       background: #fce7f3;
       color: #db2777;
+    }
+
+    .tag-count {
+      appearance: none;
+      border: 0;
+      font: inherit;
+      line-height: inherit;
+      background: #f1f5f9;
+      color: #64748b;
+      box-shadow: inset 0 0 0 1px #dbe2ec;
+      cursor: help;
+      outline: none;
+      transition: box-shadow 0.15s ease;
+    }
+
+    .tag-count:hover,
+    .tag-count:focus-visible,
+    .tag-count.is-open {
+      box-shadow: inset 0 0 0 1px #a5b4fc, 0 0 0 2px rgb(129 140 248 / 0.2);
     }
 
     /* ========== 页脚 ========== */
@@ -1324,6 +1390,10 @@
         animation: none;
       }
 
+      .tag-count {
+        transition: none;
+      }
+
       .copy-feedback.show {
         animation: none;
       }
@@ -1469,6 +1539,18 @@
         color: #fbcfe8;
       }
 
+      .tag-count {
+        background: #334155;
+        color: #cbd5e1;
+        box-shadow: inset 0 0 0 1px #475569;
+      }
+
+      .tag-count:hover,
+      .tag-count:focus-visible,
+      .tag-count.is-open {
+        box-shadow: inset 0 0 0 1px #a5b4fc, 0 0 0 2px rgb(129 140 248 / 0.28);
+      }
+
       .copy-feedback {
         border-color: #065f46;
         background: rgba(5, 150, 105, 0.18);
@@ -1596,6 +1678,15 @@
       </div>
 
       <div class="stats-grid">
+        <div class="stat-card expected">
+          <div class="stat-icon">
+            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+            </svg>
+          </div>
+          <div class="stat-value" id="expectedHours">--</div>
+          <div class="stat-label" title="按每日标准工时累计的应出勤时长">应出勤时长</div>
+        </div>
         <div class="stat-card total">
           <div class="stat-icon">
             <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -1603,7 +1694,7 @@
             </svg>
           </div>
           <div class="stat-value" id="totalHours">--</div>
-          <div class="stat-label">总工时</div>
+          <div class="stat-label" title="含打卡、公出、出差、加班及已批准的请假">已出勤时长</div>
         </div>
         <div class="stat-card days">
           <div class="stat-icon">
@@ -1614,15 +1705,6 @@
           <div class="stat-value" id="workDays">--</div>
           <div class="stat-label">出勤天数</div>
         </div>
-        <div class="stat-card expected">
-          <div class="stat-icon">
-            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
-            </svg>
-          </div>
-          <div class="stat-value" id="expectedHours">--</div>
-          <div class="stat-label">应出勤工时</div>
-        </div>
         <div class="stat-card" id="surplusCard">
           <div class="stat-icon">
             <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -1630,7 +1712,7 @@
             </svg>
           </div>
           <div class="stat-value" id="netSurplus">--</div>
-          <div class="stat-label">净富余</div>
+          <div class="stat-label">净富余时长</div>
         </div>
       </div>
 

@@ -179,6 +179,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.log('加载设置失败:', e);
   }
 
+  setupDetailTagInteraction();
+
   // 激活节假日数据：缓存新鲜立即使用；缺失/过期限时等待，超时先用内置表出结果，抓到数据后自动纠偏重算
   const { pending: pendingHoliday } = await ensureHolidayDays();
   runStatistics({ auto: true });
@@ -909,6 +911,14 @@ function applyTodayFirstCardResult(result) {
   return true;
 }
 
+function getAttendanceRules() {
+  return {
+    standardHours: getNumberInputValue(standardHoursInput, 9),
+    earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+    holidayDays: holidayDaysCache
+  };
+}
+
 async function loadTodayFirstCard() {
   if (todayFirstCardLoading) return;
   todayFirstCardLoading = true;
@@ -921,9 +931,10 @@ async function loadTodayFirstCard() {
 
   try {
     // 优先：扩展上下文直调接口（不依赖已打开的 iTalent 标签页）
+    const config = { ...getAttendanceRules(), lookupTodayFirstCard: true };
     let result = null;
     try {
-      result = await executeAttendanceStatsInExtension({ lookupTodayFirstCard: true });
+      result = await executeAttendanceStatsInExtension(config);
       if (result && !result.error) {
         applyTodayFirstCardResult(result);
         return;
@@ -957,10 +968,7 @@ async function loadTodayFirstCard() {
       return;
     }
 
-    result = await executeAttendanceStatsInTab(tab, {
-      lookupTodayFirstCard: true,
-      staffId: lastITalentStaffId
-    });
+    result = await executeAttendanceStatsInTab(tab, config);
     applyTodayFirstCardResult(result);
   } catch (error) {
     console.error('读取今日首卡失败:', error);
@@ -1027,14 +1035,10 @@ async function runStatistics(options = {}) {
 
   // 获取配置
   const config = {
-    standardHours: getNumberInputValue(standardHoursInput, 9),
-    earlyLeaveHours: getNumberInputValue(earlyLeaveHoursInput, 2),
+    ...getAttendanceRules(),
     autoCurrentMonth: autoCurrentMonthCheckbox.checked,
     includeToday: includeTodayCheckbox.checked
   };
-  if (holidayDaysCache && holidayDaysCache.length > 0) {
-    config.holidayDays = holidayDaysCache;
-  }
   if (lastITalentStaffId) {
     config.staffId = lastITalentStaffId;
   }
@@ -1242,9 +1246,9 @@ function getApprovedEndMinutes(value) {
   const pattern = /(\d{1,2}):(\d{2})(?::\d{2})?\s*-\s*(\d{1,2}):(\d{2})(?::\d{2})?/g;
   let match;
   while ((match = pattern.exec(text))) {
-    const h = Number(match[3]);
-    const m = Number(match[4]);
-    if (h <= 23 && m <= 59) ends.push(h * 60 + m);
+    const start = Number(match[1]) * 60 + Number(match[2]);
+    const end = Number(match[3]) * 60 + Number(match[4]);
+    if (start < end && match[1] <= 23 && match[2] <= 59 && match[3] <= 23 && match[4] <= 59) ends.push(end);
   }
   return ends.length > 0 ? Math.max(...ends) : null;
 }
@@ -1265,14 +1269,35 @@ function getEffectiveLastCard(record) {
 }
 
 function getRecordTimeRange(record) {
-  if (record.restDayLabel) return '';
-  const publicStart = record.publicOutTime ? record.publicOutTime.split('-')[0].trim() : '';
-  const tripStart = record.businessTripTime ? record.businessTripTime.split('-')[0].trim() : '';
-  const start = [formatClockTime(publicStart), formatClockTime(tripStart), formatClockTime(record.firstCard)]
-    .filter(Boolean)
-    .sort()[0];
-  const end = getEffectiveLastCard(record);
-  return start && end ? `${start}-${end}` : '';
+  const times = getRecordTimes(record).filter(period =>
+    period.label !== '补签' &&
+    Number.isFinite(period.start) &&
+    Number.isFinite(period.end) &&
+    period.start < period.end
+  );
+  const starts = times.map(period => period.start);
+  const ends = times.map(period => period.end);
+  const firstCard = formatClockTime(record.firstCard);
+  if (firstCard) starts.push(Number(firstCard.slice(0, 2)) * 60 + Number(firstCard.slice(3, 5)));
+  const lastCard = formatClockTime(record.lastCard);
+  if (lastCard) ends.push(Number(lastCard.slice(0, 2)) * 60 + Number(lastCard.slice(3, 5)));
+  const signFixMinutes = getRecordTimes(record)
+    .filter(period => period.label === '补签' && Number.isFinite(period.start))
+    .map(period => period.start);
+  // 补签时刻只补缺失的首末卡展示，不覆盖已有卡，也不参与工时或请假计算
+  if (!firstCard && lastCard) {
+    const lastCardMinutes = Number(lastCard.slice(0, 2)) * 60 + Number(lastCard.slice(3, 5));
+    starts.push(...signFixMinutes.filter(minutes => minutes < lastCardMinutes));
+  }
+  if (firstCard && !lastCard) {
+    const firstCardMinutes = Number(firstCard.slice(0, 2)) * 60 + Number(firstCard.slice(3, 5));
+    ends.push(...signFixMinutes.filter(minutes => minutes > firstCardMinutes));
+  }
+  const approvedEnd = getApprovedEndMinutes([record.publicOutTime, record.businessTripTime].filter(Boolean).join(', '));
+  if (approvedEnd !== null) ends.push(approvedEnd);
+  if (starts.length === 0 || ends.length === 0) return '';
+  const format = minutes => String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+  return format(Math.min(...starts)) + '-' + format(Math.max(...ends));
 }
 
 function formatDuration(hours) {
@@ -1299,22 +1324,7 @@ function getRecordTimes(record) {
   return Array.isArray(record.times) ? record.times : [];
 }
 
-function getRecordTimeDetails(record, tags) {
-  const segments = getRecordTimes(record);
-  return tags
-    .filter(tag => tag !== '补签')
-    .map(tag => ({
-      tag,
-      text: segments
-        .filter(item => item.label === tag)
-        .map(item => item.text)
-        .join('、')
-    }))
-    .filter(item => item.text);
-}
-
 function formatReportTag(record, tag) {
-  if (tag === '补签') return tag;
   return [tag, ...getRecordTimes(record)
     .filter(item => item.label === tag)
     .map(item => item.text)].join(' ');
@@ -1329,29 +1339,36 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function renderDetailDate(r, tags, holidayTags) {
-  const dateText = `${r.date} ${r.weekday}`;
-  const safeDateText = escapeHtml(dateText);
-  const timeDetails = getRecordTimeDetails(r, tags);
-  if (tags.length === 0 && !holidayTags) {
-    return `<span class="detail-date"><span class="detail-date-main">${safeDateText}</span></span>`;
-  }
-  const tagRows = tags.map(tag => {
-    const time = timeDetails.find(item => item.tag === tag);
-    const safeTag = escapeHtml(tag);
-    return `<span class="detail-tag-row">
-      <span class="tag ${getTagClass(tag)}" title="${safeTag}">${safeTag}</span>
-      ${time ? `<span class="detail-record-time">${escapeHtml(time.text)}</span>` : ''}
-    </span>`;
-  }).join('');
-  return `<span class="detail-date detail-date-actions">
-    <span class="detail-date-main">${safeDateText}</span>
-    <span class="detail-tags">${tagRows}${holidayTags}</span>
-  </span>`;
+function renderDetailDate(r) {
+  const safeDateText = escapeHtml(`${r.date} ${r.weekday}`);
+  return `<span class="detail-date"><span class="detail-date-main">${safeDateText}</span></span>`;
+}
+
+function renderTagChip(tag) {
+  return `<span class="tag ${getTagClass(tag)}">${escapeHtml(tag)}</span>`;
+}
+
+function renderDetailTags(r) {
+  const tagCandidates = [...getDisplayTags(r.tags)];
+  if (r.holidayEve) tagCandidates.push(r.holidayEve);
+  if (r.restDayLabel) tagCandidates.push(r.restDayLabel);
+  // 同一个标签只展示一次，避免审批与节假日信息重复堆叠
+  const allTags = tagCandidates.filter((tag, index) => tag && tagCandidates.indexOf(tag) === index);
+  if (allTags.length === 0) return '';
+  const visibleTags = allTags.slice(0, 2);
+  const collapsedTags = allTags.slice(2);
+  const panelId = `detail-collapsed-tags-${String(r.date || 'day').replace(/[^0-9A-Za-z_-]/g, '-')}`;
+  const countTrigger = collapsedTags.length > 0
+    ? `<button type="button" class="tag tag-count" aria-expanded="false" aria-controls="${escapeHtml(panelId)}" aria-label="被折叠的标签：${escapeHtml(collapsedTags.join('、'))}">+${collapsedTags.length}</button>`
+    : '';
+  const collapsedPanel = collapsedTags.length > 0
+    ? `<span class="detail-collapsed-tags" id="${escapeHtml(panelId)}">${collapsedTags.map(renderTagChip).join('')}</span>`
+    : '';
+  return `<span class="detail-tags" aria-label="当天标签：${escapeHtml(allTags.join('、'))}">${visibleTags.map(renderTagChip).join('')}${countTrigger}</span>${collapsedPanel}`;
 }
 
 function renderDetailRecord(r) {
-  const hoursText = `${r.dailyTotal.toFixed(2)}h`;
+  const hoursText = formatRecordAttendanceHours(r);
   const timeRange = getRecordTimeRange(r);
   const breakdown = [
     r.workHours > 0 ? `打卡 ${formatDuration(r.workHours)}` : '',
@@ -1370,22 +1387,12 @@ function renderDetailRecord(r) {
     hoursInfo = `<span title="${safeBreakdown}">${hoursText}</span>`;
   }
 
-  // 节假日前标签
-  const actionTags = getDisplayTags(r.tags);
-  let holidayTags = '';
-  if (r.holidayEve) {
-    holidayTags += `<span class="tag tag-holiday">${escapeHtml(r.holidayEve)}</span>`;
-  }
-  if (r.restDayLabel) {
-    holidayTags += `<span class="tag tag-holiday">${escapeHtml(r.restDayLabel)}</span>`;
-  }
-
-  // 缺勤按分钟显示（与考勤系统缺勤列一致），富余按真实分钟显示
+  // 富余与缺勤同源：都由分钟差值得出，显示为真实分钟
   let surplusInfo = '';
   if (r.surplusMinutes > 0) {
-    surplusInfo = `<span class="tag tag-positive" title="${formatMinutesCn(r.surplusMinutes)}">+${formatMinutesToHM(r.surplusMinutes)}</span>`;
+    surplusInfo = `<span class="tag tag-positive" title="富余 ${formatMinutesCn(r.surplusMinutes)}" aria-label="富余 ${formatMinutesCn(r.surplusMinutes)}">+${formatMinutesToHM(r.surplusMinutes)}</span>`;
   } else if (r.deficitMinutes > 0) {
-    surplusInfo = `<span class="tag tag-negative" title="缺勤 ${formatMinutesCn(r.deficitMinutes)}">-${r.deficitMinutes}m</span>`;
+    surplusInfo = `<span class="tag tag-negative" title="缺勤 ${formatMinutesCn(r.deficitMinutes)}" aria-label="缺勤 ${formatMinutesCn(r.deficitMinutes)}">-${r.deficitMinutes}m</span>`;
   }
 
   const difference = surplusInfo
@@ -1394,13 +1401,94 @@ function renderDetailRecord(r) {
 
   return `
     <span class="detail-date-column">
-      ${renderDetailDate(r, actionTags, holidayTags)}
+      ${renderDetailDate(r)}
     </span>
     <span class="detail-hours">
-      <span class="detail-hours-main">${hoursInfo}</span>
-      ${difference}
+      ${renderDetailTags(r)}
+      <span class="detail-hours-line">
+        <span class="detail-hours-main">${hoursInfo}</span>
+        ${difference}
+      </span>
     </span>
   `;
+}
+
+let pinnedDetailTagCount = null;
+
+function closeDetailTagPanel(item) {
+  if (!item) return;
+  item.classList.remove('is-open');
+  const trigger = item.querySelector('.tag-count');
+  if (trigger) {
+    trigger.classList.remove('is-open');
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function openDetailTagPanel(item) {
+  const trigger = item && item.querySelector('.tag-count');
+  if (!trigger) return;
+  detailListEl.querySelectorAll('.detail-item.is-open').forEach(other => {
+    if (other === item) return;
+    closeDetailTagPanel(other);
+    if (other.querySelector('.tag-count') === pinnedDetailTagCount) pinnedDetailTagCount = null;
+  });
+  item.classList.add('is-open');
+  trigger.classList.add('is-open');
+  trigger.setAttribute('aria-expanded', 'true');
+}
+
+let detailTagInteractionReady = false;
+
+function setupDetailTagInteraction() {
+  if (detailTagInteractionReady) return;
+  detailTagInteractionReady = true;
+  detailListEl.addEventListener('mouseover', event => {
+    const trigger = event.target.closest('.tag-count');
+    if (!trigger || !detailListEl.contains(trigger)) return;
+    openDetailTagPanel(trigger.closest('.detail-item'));
+  });
+  detailListEl.addEventListener('mouseout', event => {
+    const item = event.target.closest('.detail-item');
+    if (!item || (event.relatedTarget && item.contains(event.relatedTarget))) return;
+    if (item.querySelector('.tag-count') !== pinnedDetailTagCount) closeDetailTagPanel(item);
+  });
+  detailListEl.addEventListener('focusin', event => {
+    const trigger = event.target.closest('.tag-count');
+    if (trigger && detailListEl.contains(trigger)) openDetailTagPanel(trigger.closest('.detail-item'));
+  });
+  detailListEl.addEventListener('focusout', event => {
+    const item = event.target.closest('.detail-item');
+    if (!item || (event.relatedTarget && item.contains(event.relatedTarget))) return;
+    if (item.querySelector('.tag-count') !== pinnedDetailTagCount) closeDetailTagPanel(item);
+  });
+  detailListEl.addEventListener('click', event => {
+    const trigger = event.target.closest('.tag-count');
+    if (!trigger || !detailListEl.contains(trigger)) return;
+    const item = trigger.closest('.detail-item');
+    const isOpen = item.classList.contains('is-open');
+    if (isOpen && pinnedDetailTagCount === trigger) {
+      pinnedDetailTagCount = null;
+      closeDetailTagPanel(item);
+      return;
+    }
+    pinnedDetailTagCount = trigger;
+    openDetailTagPanel(item);
+  });
+  detailListEl.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const item = event.target.closest('.detail-item.is-open');
+    if (!item) return;
+    if (pinnedDetailTagCount === item.querySelector('.tag-count')) pinnedDetailTagCount = null;
+    closeDetailTagPanel(item);
+    const trigger = item.querySelector('.tag-count');
+    if (trigger && document.activeElement === trigger) trigger.blur();
+  });
+  document.addEventListener('click', event => {
+    if (event.target.closest('.tag-count')) return;
+    pinnedDetailTagCount = null;
+    detailListEl.querySelectorAll('.detail-item.is-open').forEach(closeDetailTagPanel);
+  });
 }
 
 function renderDailyDetails(records) {
@@ -1422,6 +1510,7 @@ function renderDailyDetails(records) {
     item.innerHTML = renderDetailRecord(r);
     detailListEl.appendChild(item);
   });
+  pinnedDetailTagCount = null;
 }
 
 function hideCopyFeedback() {
@@ -1492,6 +1581,21 @@ function formatReportTitle(dateRange) {
     : `${startMonth}-${endMonth}出勤统计报告`;
 }
 
+function formatRecordAttendanceHours(record) {
+  return (Number(record.dailyTotal) || 0).toFixed(2) + 'h';
+}
+
+function formatSignedMinutes(minutes) {
+  const value = Number(minutes) || 0;
+  if (value === 0) return '0m';
+  return (value > 0 ? '+' : '') + formatMinutesToHM(value);
+}
+
+function formatDiffLabel(minutes) {
+  const value = Number(minutes) || 0;
+  return value === 0 ? '（一致）' : '（差 ' + formatSignedMinutes(value) + '）';
+}
+
 function createAttendanceReport(result) {
   const { summary, records, config } = result;
   const reportTitle = formatReportTitle(summary.dateRange);
@@ -1499,21 +1603,21 @@ function createAttendanceReport(result) {
   let report = `${reportTitle}
 =====================================
 统计周期: ${summary.dateRange}
-出勤天数: ${summary.totalActiveDays} 天
+应出勤时长: ${summary.expectedHours} 小时
+已出勤时长: ${summary.grandTotalHours} 小时
+出勤天数:   ${summary.totalActiveDays} 天
+净富余时长: ${summary.netSurplusMinutes >= 0 ? '+' : ''}${formatMinutesToHM(summary.netSurplusMinutes)}
 
 打卡出勤: ${summary.workDays} 天 / ${summary.workHours} 小时
 公出:     ${summary.publicOutDays} 天 / ${summary.publicOutHours} 小时
 出差:     ${summary.businessTripDays} 天 / ${summary.businessTripHours} 小时
 请假:     ${summary.leaveDays || 0} 天 / ${summary.leaveHours || '0.00'} 小时
 加班:     ${summary.overtimeDays || 0} 天 / ${summary.overtimeHours || '0.00'} 小时
-总工时:   ${summary.grandTotalHours} 小时
 
-标准工时: ${config.standardHoursPerDay} 小时/天
+标准工时: ${config.standardHoursPerDay} 小时/天（含午休 1 小时）
 日期范围: ${config.targetDateRange || (config.autoCurrentMonth ? '仅统计当月' : '页面当前筛选')}
 数据来源: ${config.dataSource === 'api' ? '接口' : '页面采集'}
 ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${config.dataSourceDetail}\n` : ''}包含今天: ${config.includeToday ? '是' : '否'}
-应出勤工时:   ${summary.expectedHours} 小时
-净富余:   ${summary.netSurplusMinutes >= 0 ? '+' : ''}${formatMinutesToHM(summary.netSurplusMinutes)}（${summary.netSurplusMinutes >= 0 ? '+' : ''}${summary.netSurplusMinutes} 分钟）
 =====================================
 每日明细:
 `;
@@ -1523,13 +1627,32 @@ ${config.dataSource !== 'api' && config.dataSourceDetail ? `接口说明: ${conf
     if (r.holidayEve) lineTags.push(r.holidayEve);
     if (r.restDayLabel) lineTags.push(r.restDayLabel);
     (r.tags || []).forEach(tag => lineTags.push(formatReportTag(r, tag)));
-    const tagText = lineTags.map(tag => `[${tag}]`).join('');
+    const uniqueLineTags = lineTags.filter((tag, index) => lineTags.indexOf(tag) === index);
+    const tagText = uniqueLineTags.map(tag => `[${tag}]`).join('');
     const timeRange = getRecordTimeRange(r);
-    let line = `${r.date} ${r.weekday}${tagText}: ${r.dailyTotal.toFixed(2)}h`;
+    let line = `${r.date} ${r.weekday}${tagText}: ${formatRecordAttendanceHours(r)}`;
     if (timeRange) line += ` ${timeRange}`;
     if (r.surplusMinutes > 0) line += ` +${formatMinutesToHM(r.surplusMinutes)}`;
     else if (r.deficitMinutes > 0) line += ` -${r.deficitMinutes}m`;
     report += line + '\n';
+    if (Number.isFinite(r.systemWorkHoursMinutes) || Number.isFinite(r.systemAbsenceMinutes) || r.expectedFieldWorkOmission) {
+      const expectedFieldWorkOmission = Boolean(r.expectedFieldWorkOmission || (r.fullDayFieldWorkLabel && (!Number.isFinite(r.systemWorkHoursMinutes) || r.systemWorkHoursMinutes === 0)));
+      const workSystem = expectedFieldWorkOmission
+        ? '未计入（' + r.fullDayFieldWorkLabel + '）'
+        : Number.isFinite(r.systemWorkHoursMinutes) ? formatMinutesToHM(r.systemWorkHoursMinutes) : '未返回';
+      const workPlugin = Number.isFinite(r.workedMinutes)
+        ? formatMinutesToHM(r.workedMinutes) + (expectedFieldWorkOmission ? '（正常）' : '')
+        : '未返回';
+      const workDiff = Number.isFinite(r.workHoursDifferenceMinutes) && !expectedFieldWorkOmission
+        ? formatDiffLabel(r.workHoursDifferenceMinutes) : '';
+      const absenceSystem = Number.isFinite(r.systemAbsenceMinutes) ? r.systemAbsenceMinutes + ' 分钟' : '未返回';
+      const absencePlugin = Number.isFinite(r.deficitMinutes) ? r.deficitMinutes + ' 分钟' : '未返回';
+      const absenceDiff = Number.isFinite(r.absenceDifferenceMinutes)
+        ? formatDiffLabel(r.absenceDifferenceMinutes) : '';
+      report += '  [数据核对]\n';
+      report += '    工作时长：HRIS系统 ' + workSystem + ' / 插件 ' + workPlugin + workDiff + '\n';
+      report += '    缺勤时长：HRIS系统 ' + absenceSystem + ' / 插件 ' + absencePlugin + absenceDiff + '\n';
+    }
   });
 
   return report;
@@ -1771,13 +1894,16 @@ if (updateLink) {
 }
 
 async function executeAttendanceStats(config) {
-  const STANDARD_HOURS = config.standardHours || 9;
-  const EARLY_LEAVE_HOURS = config.earlyLeaveHours || 2;
+  const STANDARD_HOURS = config.standardHours > 0 ? Number(config.standardHours) : 9;
+  const EARLY_LEAVE_HOURS = Math.max(0, config.earlyLeaveHours ?? 2);
   const AUTO_CURRENT_MONTH = config.autoCurrentMonth !== false;
   const INCLUDE_TODAY = config.includeToday === true;
   const TODAY_LOOKUP_ONLY = config.lookupTodayFirstCard === true;
   const RUNTIME_EXTENSION = config.runtime === 'extension';
-  const HOLIDAY_EVE_STANDARD = STANDARD_HOURS - EARLY_LEAVE_HOURS;
+  const HOLIDAY_EVE_STANDARD = Math.max(0, STANDARD_HOURS - EARLY_LEAVE_HOURS);
+  const LUNCH_START = 12 * 60;
+  const LUNCH_END = 13 * 60;
+  const WORK_TYPES = ['公出', '出差', '加班'];
 
   function roundHours(value) {
     return Math.round(value * 100) / 100;
@@ -1901,18 +2027,13 @@ async function executeAttendanceStats(config) {
     return null;
   }
   // 末卡落在固定午休 [12:00, 13:00) 内时只结清了上午段，当日标准按净 8 小时；13:00 及以后按 9 小时
-  function getLastCardStandardHours(lastCard) {
-    const minutes = parseTimeMinutes(lastCard);
-    if (minutes === null || minutes < 12 * 60 || minutes >= 13 * 60) {
-      return STANDARD_HOURS;
-    }
-    return Math.min(STANDARD_HOURS, 8);
+  function isDuringLunch(minutes) {
+    return minutes >= LUNCH_START && minutes < LUNCH_END;
   }
-  function getDailyStandardHours(dateStr, lastCard) {
+  function getDailyStandardHours(dateStr, lastMinutes) {
     if (getRestDayLabel(dateStr)) return 0;
     const holidayEve = isHolidayEve(dateStr);
-    if (lastCard === undefined || lastCard === null) return holidayEve ? HOLIDAY_EVE_STANDARD : STANDARD_HOURS;
-    const standard = getLastCardStandardHours(lastCard);
+    const standard = isDuringLunch(lastMinutes) ? Math.min(STANDARD_HOURS, 8) : STANDARD_HOURS;
     return holidayEve ? Math.min(standard, HOLIDAY_EVE_STANDARD) : standard;
   }
   function parseTimeMinutes(value) {
@@ -1968,28 +2089,6 @@ async function executeAttendanceStats(config) {
       cell.value !== undefined && cell.value !== null ? String(cell.value) : '';
   }
 
-  function calculateApprovedDuration(remark, type) {
-    const pattern = new RegExp(`${escapeRegExp(type)}[^\\[]*?(\\d{2}:\\d{2})-(\\d{2}:\\d{2})[^\\[]*?\\[已通过\\]`, 'g');
-    const matches = remark.match(pattern);
-    if (!matches) return { hours: 0, time: null };
-
-    let hours = 0;
-    const times = [];
-    matches.forEach(item => {
-      const tm = item.match(/(\d{2}:\d{2})-(\d{2}:\d{2})/);
-      if (!tm) return;
-      const [sh, sm] = tm[1].split(':').map(Number);
-      const [eh, em] = tm[2].split(':').map(Number);
-      hours += (eh * 60 + em - sh * 60 - sm) / 60;
-      times.push(`${tm[1]}-${tm[2]}`);
-    });
-    return { hours, time: times.join(', ') };
-  }
-
-  function escapeRegExp(value) {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
   // 从 "HH:MM[:SS]" 或带日期的时间中提取时刻，统一为 { minutes, text }
   function parseClockTime(value) {
     const match = String(value || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
@@ -2004,145 +2103,100 @@ async function executeAttendanceStats(config) {
     };
   }
 
-  // 拆分 "08:00-12:00, 13:00-14:00" 形式的已通过时段，返回各段起止时间
-  function parseApprovedRanges(timeText) {
-    if (!timeText) return [];
-    return String(timeText).split(',').map(part => {
-      const match = part.trim().match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,2}:\d{2}(?::\d{2})?)/);
-      return match ? { start: match[1], end: match[2] } : null;
-    }).filter(Boolean);
+  function isFieldWork(period) {
+    return period.label === '公出' || period.label === '出差';
   }
 
-  // 当日实际下班时刻：实际末卡与公出/出差结束时间取较晚者（注入页面时模块级函数不可用，故在此本地定义）
   function getEffectiveLastCardForStats(record) {
-    const cardMinutes = parseTimeMinutes(record && record.lastCard);
-    const approvedIds = [
-      ...parseApprovedRanges(record && record.publicOutTime),
-      ...parseApprovedRanges(record && record.businessTripTime)
-    ].map(range => parseTimeMinutes(range.end)).filter(minutes => minutes !== null);
-    const approvedEnd = approvedIds.length > 0 ? Math.max(...approvedIds) : null;
-    if (cardMinutes === null && approvedEnd === null) return '';
-    const effective = cardMinutes === null ? approvedEnd : (approvedEnd === null ? cardMinutes : Math.max(cardMinutes, approvedEnd));
-    return `${String(Math.floor(effective / 60)).padStart(2, '0')}:${String(effective % 60).padStart(2, '0')}`;
-  }
-
-  // 已通过的公出、出差、加班时段（起止分钟，只取合法区间）
-  function getApprovedWorkRanges(record) {
-    return [
-      ...parseApprovedRanges(record.publicOutTime),
-      ...parseApprovedRanges(record.businessTripTime),
-      ...parseApprovedRanges(record.overtimeTime)
-    ].map(range => ({
-      start: parseTimeMinutes(range.start),
-      end: parseTimeMinutes(range.end)
-    })).filter(range =>
-      range.start !== null &&
-      range.end !== null &&
-      range.start < range.end
-    );
-  }
-
-  // 首末卡与已通过公出/出差/加班时段取并集计算当日出勤分钟；缺卡时由审批时段兜底
-  function calculateAttendanceMinutes(record) {
-    const firstCard = parseClockTime(record.firstCard);
-    const lastCard = parseClockTime(record.lastCard);
-    const approvedRanges = getApprovedWorkRanges(record);
-    const ranges = [];
-    // 首末卡齐全才构成打卡区间；缺卡时由已通过的审批时段兜底（漏首次卡 / 漏末次卡 / 旷工）
-    if (firstCard && lastCard && lastCard.minutes > firstCard.minutes) {
-      ranges.push({ start: firstCard.minutes, end: lastCard.minutes });
-    }
-    approvedRanges.forEach(range => ranges.push(range));
-    if (ranges.length === 0) return 0;
-
-    // 区间并集：公出/出差/加班与打卡区间重叠的部分只算一次，不重复计时
-    ranges.sort((a, b) => a.start - b.start || a.end - b.end);
-    const merged = [];
-    ranges.forEach(range => {
-      const last = merged[merged.length - 1];
-      if (last && range.start <= last.end) {
-        last.end = Math.max(last.end, range.end);
-      } else {
-        merged.push({ ...range });
+    const firstCard = parseTimeMinutes(record.firstCard);
+    const lastCard = parseTimeMinutes(record.lastCard);
+    let latestFieldEnd = null;
+    let latestSignFix = null;
+    for (const period of record.times || []) {
+      if (isFieldWork(period)) {
+        latestFieldEnd = latestFieldEnd === null ? period.end : Math.max(latestFieldEnd, period.end);
       }
-    });
-    return merged.reduce((sum, range) => sum + range.end - range.start, 0);
+      // 有首卡、缺末卡时，只有晚于首卡的补签才可能是当天的末卡时刻
+      if (lastCard === null && period.label === '补签' && Number.isFinite(period.start) &&
+          (firstCard === null || period.start > firstCard)) {
+        latestSignFix = latestSignFix === null ? period.start : Math.max(latestSignFix, period.start);
+      }
+    }
+    if (lastCard !== null) return latestFieldEnd === null ? lastCard : Math.max(lastCard, latestFieldEnd);
+    // 缺末卡时，已通过的补签时刻与公出/出差结束时间取较晚者；午休时段较短，也不会把有效工时截回更早的结束时间。
+    const latestEnd = Math.max(latestFieldEnd ?? -1, latestSignFix ?? -1);
+    return latestEnd >= 0 ? latestEnd : null;
   }
 
-  // 计算今日有效首卡：原始首卡与已通过公出/出差开始时间取最早的一个
-  function buildFirstCardInfo(firstCard, publicOutTime, businessTripTime) {
-    const raw = parseClockTime(firstCard);
-    const candidates = [];
-    if (raw) candidates.push({ minutes: raw.minutes, text: raw.text, source: '原始首卡', reference: '' });
+  function calculateAttendanceMinutes(record, lastMinutes, standardMinutes) {
+    const effectiveOccupied = new Uint8Array(24 * 60);
+    const lunchActive = isDuringLunch(lastMinutes);
+    if (lunchActive) effectiveOccupied.fill(1, LUNCH_START, LUNCH_END);
 
-    [['公出', publicOutTime], ['出差', businessTripTime]].forEach(([label, timeText]) => {
-      parseApprovedRanges(timeText).forEach(range => {
-        const start = parseClockTime(range.start);
-        if (start) {
-          candidates.push({
-            minutes: start.minutes,
-            text: start.text,
-            source: label,
-            reference: `${range.start}-${range.end}`
-          });
+    function countFor(target, ranges) {
+      let added = 0;
+      for (const { start, end } of ranges) {
+        for (let minute = start; minute < end; minute++) {
+          if (target[minute]) continue;
+          target[minute] = 1;
+          added++;
         }
-      });
-    });
-
-    if (candidates.length === 0) {
-      return {
-        text: firstCard && firstCard !== '--' ? String(firstCard) : '--',
-        source: '原始首卡',
-        reference: '',
-        rawText: ''
-      };
+      }
+      return added;
+    }
+    function countEffective(ranges) {
+      return countFor(effectiveOccupied, ranges);
     }
 
-    const earliest = candidates.reduce((min, item) => (item.minutes < min.minutes ? item : min));
+    const periods = record.times || [];
+    const leavePeriods = periods.filter(period => period.label !== '补签' && !WORK_TYPES.includes(period.label));
+    const publicOutMinutes = countEffective(periods.filter(period => period.label === '公出'));
+    const businessTripMinutes = countEffective(periods.filter(period => period.label === '出差'));
+    const leaveMinutes = countEffective(leavePeriods);
+    const overtimeMinutes = countEffective(periods.filter(period => period.label === '加班'));
+    const firstCard = parseTimeMinutes(record.firstCard);
+    const lastCard = parseTimeMinutes(record.lastCard);
+    const hasPairedCards = firstCard !== null && lastCard !== null && lastCard > firstCard;
+    const reportedMinutes = Number.isFinite(record.workHours) ? Math.max(0, Math.round(record.workHours * 60)) : 0;
+    let workMinutes = 0;
+    if (hasPairedCards) {
+      workMinutes = countEffective([{ start: firstCard, end: lastCard }]);
+    } else {
+      // 缺卡时 WorkPeriod 作为打卡工时兜底；审批时段独立计入，重叠只留一份。
+      const reportedEffectiveMinutes = Math.max(0, reportedMinutes - (lunchActive ? lastMinutes - LUNCH_START : 0));
+      const approvedMinutes = publicOutMinutes + businessTripMinutes + leaveMinutes + overtimeMinutes;
+      workMinutes = Math.max(0, reportedEffectiveMinutes - approvedMinutes);
+    }
+
+    let extraLeaveMinutes = 0;
+    if ((record.untimedLeaveTypes || []).length > 0) {
+      const baseMinutes = workMinutes + publicOutMinutes + businessTripMinutes + leaveMinutes + overtimeMinutes;
+      extraLeaveMinutes = Math.max(0, standardMinutes - baseMinutes);
+    }
+    const workedMinutes = workMinutes + publicOutMinutes + businessTripMinutes + leaveMinutes + overtimeMinutes + extraLeaveMinutes;
     return {
-      text: earliest.text,
-      source: earliest.source,
-      reference: earliest.reference,
-      rawText: raw ? raw.text : ''
+      workMinutes, publicOutMinutes, businessTripMinutes, leaveMinutes: leaveMinutes + extraLeaveMinutes, overtimeMinutes,
+      reportedMinutes, effectiveMinutes: workedMinutes, workedMinutes, hasPairedCards
     };
   }
 
-  function calculateApprovedLeave(remark) {
-    let hours = 0;
-    const types = new Set();
-    const times = new Map();
-    const segments = [];
-    const pattern = /(?:^|[,，;；\]])([^\[]*)\[已通过\]/g;
-    let match;
-
-    while ((match = pattern.exec(remark)) !== null) {
-      const segment = match[1] || '';
-      const type = getLeaveTypeFromSegment(segment);
-      if (!type) continue;
-
-      types.add(type);
-      const timeMatches = Array.from(segment.matchAll(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/g));
-      timeMatches.forEach(timeMatch => {
-        const [sh, sm] = timeMatch[1].split(':').map(Number);
-        const [eh, em] = timeMatch[2].split(':').map(Number);
-        const duration = (eh * 60 + em - sh * 60 - sm) / 60;
-        if (duration <= 0) return;
-        hours += duration;
-        if (!times.has(type)) times.set(type, []);
-        times.get(type).push(`${timeMatch[1]}-${timeMatch[2]}`);
-      });
-      segments.push({
-        type,
-        times: timeMatches.map(timeMatch => `${timeMatch[1]}-${timeMatch[2]}`)
-      });
+  // 计算今日有效首卡：原始首卡与已通过公出/出差开始时间取最早的一个
+  function buildFirstCardInfo(record) {
+    const raw = parseClockTime(record.firstCard);
+    const earliest = (record.times || []).find(isFieldWork);
+    if (earliest && (!raw || earliest.start < raw.minutes)) {
+      return {
+        text: earliest.text.split('-')[0] + ':00',
+        source: earliest.label,
+        reference: earliest.text,
+        rawText: raw ? raw.text : ''
+      };
     }
-
     return {
-      hours,
-      time: Array.from(times.values()).flat().join(', ') || null,
-      times: Array.from(times, ([type, typeTimes]) => ({ type, times: typeTimes })),
-      types: Array.from(types),
-      segments
+      text: raw ? raw.text : record.firstCard || '--',
+      source: '原始首卡',
+      reference: '',
+      rawText: raw ? raw.text : ''
     };
   }
 
@@ -2154,48 +2208,80 @@ async function executeAttendanceStats(config) {
   }
 
   function parseAttendanceRemark(remark, hasSignFix) {
-    const tags = [];
-    const publicOut = calculateApprovedDuration(remark, '公出');
-    const businessTrip = calculateApprovedDuration(remark, '出差');
-    const leave = calculateApprovedLeave(remark);
-    const overtime = calculateApprovedDuration(remark, '加班');
-    const segments = [];
-    const remarks = [];
+    const byType = new Map();
+    const untimedLeaveTypes = new Set();
+    const approvedSignFixTimes = new Set();
+    const unmarkedSignFixTimes = new Set();
+    const text = String(remark || '');
+    const signFixPattern = /补签\s*(?:\d{4}[-/]\d{1,2}[-/]\d{1,2})?\s*(?:(\d{1,2}:\d{2}(?::\d{2})?))?\s*(?:\[([^\]]+)\])?/g;
 
-    const addRemark = (type, timeText, segmentText) => {
-      const times = parseApprovedRanges(timeText).map(range => `${range.start}-${range.end}`);
-      remarks.push({
-        type,
-        times,
-        text: segmentText ? String(segmentText).trim() : ''
-      });
-      if (times.length === 0 || tags.includes(type)) return;
-      tags.push(type);
-      times.forEach(time => segments.push({ label: type, text: time }));
-    };
-
-    [['公出', publicOut], ['出差', businessTrip], ['加班', overtime]].forEach(([type, approval]) => {
-      if (approval.hours > 0) addRemark(type, approval.time);
-    });
-
-    leave.segments.forEach(segment => addRemark(segment.type, segment.times.join(', '), segment.type));
-    if (hasSignFix || /补签.*\[已通过\]/.test(remark)) {
-      tags.push('补签');
-      remarks.push({ type: '补签', times: [] });
+    // 备注可能逐条带审批状态，也可能把状态放在单独的“补签状态”列。
+    let hasExplicitSignFixStatus = false;
+    for (const match of text.matchAll(signFixPattern)) {
+      const parsedTime = match[1] ? parseClockTime(match[1]) : null;
+      const status = match[2];
+      if (status) {
+        hasExplicitSignFixStatus = true;
+        if (status === '已通过') {
+          hasSignFix = true;
+          if (parsedTime) approvedSignFixTimes.add(parsedTime.text.slice(0, 5));
+        }
+      } else if (parsedTime) {
+        unmarkedSignFixTimes.add(parsedTime.text.slice(0, 5));
+      }
     }
 
+    const timePattern = /\b(\d{1,2}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,2}:\d{2}(?::\d{2})?)\b/g;
+    for (const match of text.matchAll(/([^\[\]]+)\[已通过\]/g)) {
+      const rawSegment = match[1];
+      const segment = rawSegment
+        .replace(/补签\s*(?:\d{4}[-/]\d{1,2}[-/]\d{1,2})?\s*(?:\d{1,2}:\d{2}(?::\d{2})?)?\s*[，,；;、]?\s*/g, '')
+        .replace(/^[，,；;、\s]+/, '')
+        .trim();
+      if (rawSegment.includes('补签')) hasSignFix = true;
+      if (!segment) continue;
+
+      const workType = WORK_TYPES.find(type => segment.includes(type));
+      const label = workType || getLeaveTypeFromSegment(segment);
+      if (!label) continue;
+      const periods = byType.get(label) || new Map();
+      for (const range of segment.matchAll(timePattern)) {
+        const start = parseClockTime(range[1]);
+        const end = parseClockTime(range[2]);
+        if (!start || !end || start.minutes >= end.minutes) continue;
+        const rangeText = `${start.text.slice(0, 5)}-${end.text.slice(0, 5)}`;
+        periods.set(rangeText, { label, text: rangeText, start: start.minutes, end: end.minutes });
+      }
+      if (periods.size || (!workType && !/\d[:：]/.test(segment))) byType.set(label, periods);
+      if (!workType && !/\d{1,2}[:：]\d{2}/.test(segment)) untimedLeaveTypes.add(label);
+    }
+
+    const times = Array.from(byType.values()).flatMap(periods => Array.from(periods.values()));
+    times.sort((left, right) => left.start - right.start || left.end - right.end);
+    const tags = [...WORK_TYPES.filter(type => byType.has(type)), ...Array.from(byType.keys()).filter(type => !WORK_TYPES.includes(type))];
+    const remarks = tags.map(type => ({
+      type,
+      times: times.filter(period => period.label === type).map(period => period.text),
+      text: WORK_TYPES.includes(type) ? '' : type
+    }));
+    if (hasSignFix) {
+      const signFixTimes = hasExplicitSignFixStatus ? approvedSignFixTimes : unmarkedSignFixTimes;
+      Array.from(signFixTimes).sort().forEach(time => {
+        const minutes = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+        times.push({ label: '补签', text: time, start: minutes, end: minutes });
+      });
+      tags.push('补签');
+      remarks.push({ type: '补签', times: Array.from(signFixTimes).sort() });
+    }
+    const approvedTime = type => times.filter(period => period.label === type).map(period => period.text).join(', ') || null;
+    const leave = times.filter(period => period.label !== '补签' && !WORK_TYPES.includes(period.label));
     return {
-      tags: Array.from(new Set(tags)),
-      times: segments,
-      remarks,
-      publicOutHours: publicOut.hours,
-      publicOutTime: publicOut.time,
-      businessTripHours: businessTrip.hours,
-      businessTripTime: businessTrip.time,
-      leaveHours: leave.hours,
-      leaveTime: leave.time,
-      overtimeHours: overtime.hours,
-      overtimeTime: overtime.time
+      tags, times, remarks, untimedLeaveTypes: Array.from(untimedLeaveTypes),
+      publicOutTime: approvedTime('公出'),
+      businessTripTime: approvedTime('出差'),
+      overtimeTime: approvedTime('加班'),
+      leaveTime: leave.map(period => period.text).join(', ') || null,
+      leaveHours: leave.reduce((minutes, period) => minutes + period.end - period.start, 0) / 60
     };
   }
 
@@ -2326,7 +2412,94 @@ async function executeAttendanceStats(config) {
     };
   }
 
-  function parseApiRecord(row) {
+  function normalizeAttendanceColumnTitle(title) {
+    return String(title || '')
+      .replace(/[（(]\s*(?:分钟|min(?:ute)?s?)\s*[）)]\s*$/i, '')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
+  function getAttendanceColumnMeta(row, title) {
+    if (!row || typeof row !== 'object') return null;
+    const target = normalizeAttendanceColumnTitle(title);
+    const candidates = [
+      ...(Array.isArray(row.sub_cmps) ? row.sub_cmps : []),
+      ...(row.cmp_data && Array.isArray(row.cmp_data.sub_cmps) ? row.cmp_data.sub_cmps : [])
+    ];
+    for (const candidate of candidates) {
+      const meta = candidate && candidate.cmp_data;
+      if (!meta || normalizeAttendanceColumnTitle(meta.title) !== target) continue;
+      const name = String(meta.name || meta.field_name || '').trim();
+      if (name) return { ...meta, name };
+    }
+    return null;
+  }
+
+  function getAttendanceColumnName(row, title) {
+    const meta = getAttendanceColumnMeta(row, title);
+    return meta ? meta.name : '';
+  }
+
+  function parseMinuteCell(cell, fallbackUnit = 'minutes') {
+    if (cell === undefined || cell === null) return null;
+    let valueText = '';
+    let displayText = '';
+    let unit = '';
+    if (typeof cell === 'object') {
+      if (cell.value !== undefined && cell.value !== null) valueText = String(cell.value).trim();
+      if (cell.text !== undefined && cell.text !== null) displayText = String(cell.text).trim();
+      unit = String(cell.unit || cell.controlPack || '').toLowerCase();
+    } else {
+      valueText = String(cell).trim();
+      displayText = valueText;
+    }
+    const text = displayText || valueText;
+    if (!text) return null;
+
+    const clock = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (clock) {
+      const hours = Number(clock[1]);
+      const minutes = Number(clock[2]);
+      const seconds = Number(clock[3] || 0);
+      if (hours > 23 || minutes > 59 || seconds > 59) return null;
+      return hours * 60 + minutes;
+    }
+
+    const composite = text.match(/(-?\d+(?:\.\d+)?)\s*(?:小时|h|hours?)\s*(\d+)\s*(?:分钟|min(?:ute)?s?|m)(?![A-Za-z])/i);
+    if (composite) {
+      const minutes = Number(composite[1]) * 60 + Number(composite[2]);
+      return Number.isFinite(minutes) && minutes >= 0 ? Math.round(minutes) : null;
+    }
+
+    const explicitHours = text.match(/(-?\d+(?:\.\d+)?)\s*(?:小时|h|hours?)(?![A-Za-z])/i);
+    if (explicitHours) {
+      const minutes = Number(explicitHours[1]) * 60;
+      return Number.isFinite(minutes) && minutes >= 0 ? Math.round(minutes) : null;
+    }
+
+    const explicitMinutes = text.match(/(-?\d+(?:\.\d+)?)\s*(?:分钟|min(?:ute)?s?)(?![A-Za-z])/i);
+    if (explicitMinutes) {
+      const minutes = Number(explicitMinutes[1]);
+      return Number.isFinite(minutes) && minutes >= 0 ? Math.round(minutes) : null;
+    }
+
+    const numeric = (valueText || text).match(/^-?\d+(?:\.\d+)?$/);
+    if (!numeric) return null;
+    const rawNumber = Number(numeric[0]);
+    if (!Number.isFinite(rawNumber) || rawNumber < 0) return null;
+    const usesHours = fallbackUnit === 'hours' || /hour|小时|^h$/i.test(unit);
+    return Math.round(usesHours ? rawNumber * 60 : rawNumber);
+  }
+
+  function resolveApiSystemFields(row) {
+    const workHoursField = getAttendanceColumnName(row, '工作时长') || 'WorkPeriod';
+    const absenceMeta = getAttendanceColumnMeta(row, '缺勤时长');
+    const absenceField = absenceMeta ? absenceMeta.name : '';
+    const absenceUnit = absenceMeta && /小时|hour|^h$/i.test(String(absenceMeta.unit || absenceMeta.controlPack || '')) ? 'hours' : 'minutes';
+    return { workHoursField, absenceField, absenceUnit };
+  }
+
+  function parseApiRecord(row, systemFields = resolveApiSystemFields(row)) {
     const dateValue = getCellValue(row, 'SwipingCardDate');
     if (!dateValue) return null;
 
@@ -2336,28 +2509,36 @@ async function executeAttendanceStats(config) {
     const remark = getCellValue(row, 'RetroactiveRemark');
     const signStatus = getCellText(row, 'ApprovalStatus');
     const parsedRemark = parseAttendanceRemark(remark, signStatus === '通过');
-    const workHours = parseFloat(getCellValue(row, 'WorkPeriod')) || 0;
+    const workHoursText = getCellText(row, systemFields.workHoursField);
+    const workHoursRawValue = getCellValue(row, systemFields.workHoursField).trim();
+    const workHoursRawText = workHoursText.trim() || workHoursRawValue;
+    const parsedWorkHours = parseFloat(workHoursRawText);
+    const hasSystemWorkHoursValue = workHoursRawText !== '' && Number.isFinite(parsedWorkHours);
+    const workHours = hasSystemWorkHoursValue ? parsedWorkHours : 0;
+    const absenceCell = systemFields.absenceField ? row[systemFields.absenceField] : null;
+    const absenceText = absenceCell && absenceCell.text !== undefined && absenceCell.text !== null
+      ? String(absenceCell.text).trim()
+      : absenceCell && absenceCell.value !== undefined && absenceCell.value !== null
+        ? String(absenceCell.value).trim()
+        : '';
+    const absenceUnit = systemFields.absenceUnit || 'minutes';
+    const absenceMinutes = parseMinuteCell(absenceCell, absenceUnit);
 
     return {
       date,
       weekday: weekdayMatch ? weekdayMatch[0] : getWeekday(date),
       workHours,
-      publicOutHours: parsedRemark.publicOutHours,
-      publicOutTime: parsedRemark.publicOutTime,
-      businessTripHours: parsedRemark.businessTripHours,
-      businessTripTime: parsedRemark.businessTripTime,
-      times: parsedRemark.times,
-      remarks: parsedRemark.remarks,
-      leaveHours: parsedRemark.leaveHours,
-      leaveTime: parsedRemark.leaveTime,
-      overtimeHours: parsedRemark.overtimeHours,
-      overtimeTime: parsedRemark.overtimeTime,
+      hasSystemWorkHoursValue,
+      systemWorkHoursRawText: workHoursText,
+      systemWorkHoursField: systemFields.workHoursField,
+      systemAbsenceField: systemFields.absenceField || '',
+      systemAbsenceRawText: absenceText,
+      systemAbsenceMinutes: absenceMinutes,
+      ...parsedRemark,
       firstCard: getCellValue(row, 'ActualForFirstCard') || '--',
-      lastCard: getCellValue(row, 'ActualForLastCard') || '--',
-      tags: parsedRemark.tags
+      lastCard: getCellValue(row, 'ActualForLastCard') || '--'
     };
   }
-
   async function fetchAttendanceRecordsFromApi(range) {
     const url = buildAttendanceApiUrl();
     const body = buildAttendanceApiBody(range);
@@ -2382,8 +2563,9 @@ async function executeAttendanceStats(config) {
       throw new Error('接口响应缺少 biz_data');
     }
 
+    const systemFields = resolveApiSystemFields(data);
     const records = data.biz_data
-      .map(parseApiRecord)
+      .map(row => parseApiRecord(row, systemFields))
       .filter(Boolean);
     const total = data.cmp_data && data.cmp_data.paging ? Number(data.cmp_data.paging.total) : records.length;
 
@@ -2395,7 +2577,14 @@ async function executeAttendanceStats(config) {
         total,
         received: records.length,
         url,
-        staffIdDetected: Boolean(getCurrentStaffId())
+        staffIdDetected: Boolean(getCurrentStaffId()),
+        systemFields: {
+          workHoursField: systemFields.workHoursField,
+          absenceField: systemFields.absenceField,
+          absenceColumnFound: Boolean(systemFields.absenceField),
+          absenceUnit: systemFields.absenceUnit,
+          absenceValuesParsed: records.filter(record => record.systemAbsenceMinutes !== null).length
+        }
       }
     };
   }
@@ -2438,11 +2627,7 @@ async function executeAttendanceStats(config) {
         mode: 'todayFirstCard',
         date,
         firstCard: todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--',
-        firstCardInfo: buildFirstCardInfo(
-          todayRecord && todayRecord.firstCard,
-          todayRecord && todayRecord.publicOutTime,
-          todayRecord && todayRecord.businessTripTime
-        ),
+        firstCardInfo: buildFirstCardInfo(todayRecord || {}),
         lastCard: todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--',
         todayStandardHours: getDailyStandardHours(date, getEffectiveLastCardForStats(todayRecord || {})),
         source: 'api',
@@ -2745,9 +2930,16 @@ async function executeAttendanceStats(config) {
       const weekday = dateMatch[2] || getWeekday(date);
 
       // 提取工作时长
-      const workHoursCell = getColValue('工作时长');
-      const workHoursMatch = workHoursCell.match(/(\d+\.?\d*)/);
-      const workHours = workHoursMatch ? parseFloat(workHoursMatch[1]) : 0;
+      const workHoursCell = getColValue('工作时长').trim();
+      const workHoursMatch = workHoursCell.match(/(-?\d+\.?\d*)/);
+      const parsedWorkHours = workHoursMatch ? parseFloat(workHoursMatch[1]) : NaN;
+      const hasSystemWorkHoursValue = Number.isFinite(parsedWorkHours);
+      const workHours = hasSystemWorkHoursValue ? parsedWorkHours : 0;
+
+      // 接口不返回时页面采集回退：按真实表头读取缺勤时长（分钟）
+      const absenceColumn = Object.keys(columnMap).find(name => normalizeAttendanceColumnTitle(name) === '缺勤时长');
+      const absenceText = absenceColumn ? getColValue(absenceColumn) : '';
+      const absenceMinutes = parseMinuteCell({ text: absenceText }, 'minutes');
 
       // 提取首卡末卡时间
       const firstCard = getColValue('原始首卡时间') || '--';
@@ -2762,22 +2954,12 @@ async function executeAttendanceStats(config) {
       const parsedRemark = parseAttendanceRemark(remark, hasSignFix);
 
       records.push({
-        date,
-        weekday,
-        workHours,
-        publicOutHours: parsedRemark.publicOutHours,
-        publicOutTime: parsedRemark.publicOutTime,
-        businessTripHours: parsedRemark.businessTripHours,
-        businessTripTime: parsedRemark.businessTripTime,
-        times: parsedRemark.times,
-        remarks: parsedRemark.remarks,
-        leaveHours: parsedRemark.leaveHours,
-        leaveTime: parsedRemark.leaveTime,
-        overtimeHours: parsedRemark.overtimeHours,
-        overtimeTime: parsedRemark.overtimeTime,
-        firstCard,
-        lastCard,
-        tags: parsedRemark.tags
+        date, weekday, workHours, hasSystemWorkHoursValue, firstCard, lastCard, ...parsedRemark,
+        systemWorkHoursRawText: workHoursCell,
+        systemWorkHoursField: 'WorkPeriod',
+        systemAbsenceField: absenceColumn || '',
+        systemAbsenceRawText: absenceText,
+        systemAbsenceMinutes: absenceMinutes
       });
     });
 
@@ -2787,8 +2969,7 @@ async function executeAttendanceStats(config) {
   // 根据日期计算星期
   function getWeekday(dateStr) {
     const days = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-    const d = new Date(dateStr);
-    return days[d.getDay()];
+    return days[getWeekdayIndex(dateStr)];
   }
 
   // ========== 兼容旧版：文本解析（作为备用方案） ==========
@@ -2802,7 +2983,7 @@ async function executeAttendanceStats(config) {
       const dateMatch = line.match(/^(\d{4}-\d{2}-\d{2})\s+(星期[一二三四五六日])$/);
 
       if (dateMatch) {
-        let record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, publicOutHours: 0, publicOutTime: null, businessTripHours: 0, businessTripTime: null, times: [], remarks: [], leaveHours: 0, leaveTime: null, firstCard: '--', lastCard: '--', tags: [] };
+        const record = { date: dateMatch[1], weekday: dateMatch[2], workHours: 0, firstCard: '--', lastCard: '--' };
 
         let dataLines = [];
         for (let j = i + 1; j < Math.min(i + 12, lines.length); j++) {
@@ -2812,26 +2993,13 @@ async function executeAttendanceStats(config) {
         }
 
         const fullText = dataLines.join(' ');
-        const hoursMatch = fullText.match(/(\d+\.\d{2})\s+(正常|异常)/);
+        const hoursMatch = fullText.match(/(-?\d+\.\d{2})\s+(正常|异常)/);
         if (hoursMatch) record.workHours = parseFloat(hoursMatch[1]);
 
         const cardMatch = fullText.match(/(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})/g);
         if (cardMatch && cardMatch.length >= 2) { record.firstCard = cardMatch[0]; record.lastCard = cardMatch[1]; }
 
-        const parsedRemark = parseAttendanceRemark(fullText, false);
-        record.publicOutHours = parsedRemark.publicOutHours;
-        record.publicOutTime = parsedRemark.publicOutTime;
-        record.businessTripHours = parsedRemark.businessTripHours;
-        record.businessTripTime = parsedRemark.businessTripTime;
-        record.times = parsedRemark.times;
-        record.remarks = parsedRemark.remarks;
-        record.leaveHours = parsedRemark.leaveHours;
-        record.leaveTime = parsedRemark.leaveTime;
-        record.overtimeHours = parsedRemark.overtimeHours;
-        record.overtimeTime = parsedRemark.overtimeTime;
-        record.tags = parsedRemark.tags;
-
-        records.push(record);
+        records.push({ ...record, ...parseAttendanceRemark(fullText, false) });
       }
     }
     return records;
@@ -3070,16 +3238,9 @@ async function executeAttendanceStats(config) {
 
   const dateRange = uniqueRecords.length > 0 ? `${uniqueRecords[0].date} ~ ${uniqueRecords[uniqueRecords.length - 1].date}` : '无数据';
 
-  // 统一：工作时长用小数小时（H），缺勤/富余用真实分钟（整数），小数小时 = 分钟 / 60 四舍五入两位
+  // 单一基准：一律先用整数分钟算差值（打卡并集/请假/标准工时都是分钟），再按需转小时（H，两位小数）
   const toHours = minutes => Math.round((minutes / 60) * 100) / 100;
-  // 考勤系统缺勤列的读法：小数两位直接当时分（5.12 -> 5 小时 12 分 = 312 分钟）
-  const decimalHoursToSystemMinutes = hours => {
-    const value = Math.abs(Number(hours) || 0);
-    const h = Math.floor(value + 1e-9);
-    const m = Math.round((value - h) * 100);
-    return h * 60 + m;
-  };
-  let totalSurplusMinutes = 0, totalDeficitMinutes = 0, totalClockDeficitMinutes = 0;
+  let totalSurplusMinutes = 0, totalDeficitMinutes = 0;
   let totalExpectedMinutes = 0, totalLeaveMinutes = 0, totalOvertimeDays = 0;
   // 分项小计按分钟累计后再转小时，避免逐日舍入累积误差
   let totalWorkMinutes = 0, totalPublicOutMinutes = 0, totalBusinessTripMinutes = 0, totalOvertimeMinutes = 0;
@@ -3087,60 +3248,71 @@ async function executeAttendanceStats(config) {
   const dailyDetails = [];
   let holidayEveDays = [];
 
-  uniqueRecords.forEach(r => {
-    const restDayLabel = getRestDayLabel(r.date);
-    const holidayEve = restDayLabel ? null : isHolidayEve(r.date);
-    const dailyStandard = roundHours(getDailyStandardHours(r.date, getEffectiveLastCardForStats(r)));
+  uniqueRecords.forEach(record => {
+    const restDayLabel = getRestDayLabel(record.date);
+    const holidayEve = restDayLabel ? null : isHolidayEve(record.date);
+    const lastMinutes = getEffectiveLastCardForStats(record);
+    const dailyStandard = roundHours(getDailyStandardHours(record.date, lastMinutes));
     const standardMinutes = Math.round(dailyStandard * 60);
-    const cardMinutes = calculateAttendanceMinutes(r);
-    // 打卡+已通过公出/出差/加班按并集计；两者都没有时回退到系统的「工作时长」
-    const nonLeaveMinutes = cardMinutes > 0
-      ? cardMinutes
-      : Math.round((r.workHours || 0) * 60);
-    const overtimeMinutes = Math.round((r.overtimeHours || 0) * 60);
-    const approvedLeaveMinutes = Math.round((r.leaveHours || 0) * 60);
-    const hasLeave = (r.tags || []).some(tag => tag.endsWith('假') || tag === '调休' || tag === '居家办公' || tag === '请假');
-    // 审批请假按审批时段计；仅标了假、没给时段的，按「标准工时 - 已出勤」补足
-    const leaveMinutes = approvedLeaveMinutes > 0
-      ? approvedLeaveMinutes
-      : (hasLeave ? Math.max(standardMinutes - nonLeaveMinutes, 0) : 0);
-    const leaveHours = toHours(leaveMinutes);
-    // 加班时段已并入打卡/审批区间并集（nonLeaveMinutes），此处不再重复相加
-    const workedMinutes = nonLeaveMinutes + leaveMinutes;
-    const dailyTotal = roundHours(workedMinutes / 60);
-    const diffMinutes = workedMinutes - standardMinutes;
-    const surplusMinutes = diffMinutes > 0 ? diffMinutes : 0;
-    // 真实时钟不足的分钟（用于净富余）
-    const clockDeficitMinutes = diffMinutes < 0 ? -diffMinutes : 0;
-    // 缺勤展示口径：先按小数小时相减，再按系统读法转分钟（与考勤系统缺勤列一致）
-    const decimalDiff = roundHours(dailyTotal - dailyStandard);
-    const deficit = decimalDiff < 0 ? Math.abs(decimalDiff) : 0;
-    const deficitMinutes = decimalHoursToSystemMinutes(deficit);
-    const surplus = toHours(surplusMinutes);
-    // 工作日（有排班标准）当天无任何打卡/审批也算一条记录：计入应出勤并产生满额缺勤
-    const hasRecord = workedMinutes > 0 || standardMinutes > 0;
-    if (hasRecord) {
-      totalSurplusMinutes += surplusMinutes; totalClockDeficitMinutes += clockDeficitMinutes;
-      totalExpectedMinutes += standardMinutes; totalLeaveMinutes += leaveMinutes;
-      // 分项按当天优先级拆分：公出 -> 出差 -> 请假 -> 加班 -> 打卡余额
-      const publicOutM = Math.min(Math.round((r.publicOutHours || 0) * 60), workedMinutes);
-      const tripM = Math.min(Math.round((r.businessTripHours || 0) * 60), Math.max(workedMinutes - publicOutM, 0));
-      const leaveM = Math.min(leaveMinutes, Math.max(workedMinutes - publicOutM - tripM, 0));
-      const overtimeM = Math.min(overtimeMinutes, Math.max(workedMinutes - publicOutM - tripM - leaveM, 0));
-      const workM = Math.max(workedMinutes - publicOutM - tripM - leaveM - overtimeM, 0);
-      if (workM > 0) { totalWorkMinutes += workM; workDays++; }
-      if (publicOutM > 0) { totalPublicOutMinutes += publicOutM; publicOutDays++; }
-      if (tripM > 0) { totalBusinessTripMinutes += tripM; businessTripDays++; }
-      if (leaveM > 0) leaveDays++;
-      if (overtimeM > 0) { totalOvertimeMinutes += overtimeM; totalOvertimeDays++; }
-      if (holidayEve) holidayEveDays.push({ date: r.date, name: holidayEve });
-      dailyDetails.push({
-        ...r, workHours: cardMinutes > 0 ? cardMinutes / 60 : (r.workHours || 0),
-        leaveHours, dailyTotal, dailyStandard, holidayEve, restDayLabel, workedMinutes,
-        surplus, surplusMinutes, deficit, deficitMinutes, clockDeficitMinutes, overtimeMinutes,
-        overtimeHours: toHours(overtimeMinutes)
-      });
+    const {
+      workMinutes, publicOutMinutes, businessTripMinutes, leaveMinutes, overtimeMinutes, reportedMinutes, effectiveMinutes, hasPairedCards
+    } = calculateAttendanceMinutes(record, lastMinutes, standardMinutes);
+    const workedMinutes = effectiveMinutes;
+    const systemWorkHours = toHours(reportedMinutes);
+    if (workedMinutes === 0 && standardMinutes === 0) return;
+
+    const surplusMinutes = Math.max(0, workedMinutes - standardMinutes);
+    const deficitMinutes = Math.max(0, standardMinutes - workedMinutes);
+    const hasSystemWorkHoursValue = record.hasSystemWorkHoursValue !== false;
+    const systemWorkHoursMinutes = hasSystemWorkHoursValue ? reportedMinutes : null;
+    const fieldWorkMinutes = publicOutMinutes + businessTripMinutes;
+    const isFullDayFieldWork = !hasPairedCards && standardMinutes > 0 && workMinutes === 0 &&
+      fieldWorkMinutes >= standardMinutes && workedMinutes >= standardMinutes;
+    let fullDayFieldWorkLabel = '';
+    if (isFullDayFieldWork) {
+      if (businessTripMinutes >= standardMinutes && publicOutMinutes === 0) fullDayFieldWorkLabel = '全天出差';
+      else if (publicOutMinutes >= standardMinutes && businessTripMinutes === 0) fullDayFieldWorkLabel = '全天公出';
+      else fullDayFieldWorkLabel = '全天公出/出差';
     }
+    const expectedFieldWorkOmission = Boolean(fullDayFieldWorkLabel) && (!hasSystemWorkHoursValue || reportedMinutes === 0);
+    const systemAbsenceMinutes = Number.isFinite(record.systemAbsenceMinutes) ? record.systemAbsenceMinutes : null;
+    const workHoursDifferenceMinutes = expectedFieldWorkOmission || systemWorkHoursMinutes === null
+      ? null : reportedMinutes - workedMinutes;
+    const absenceDifferenceMinutes = systemAbsenceMinutes === null ? null : systemAbsenceMinutes - deficitMinutes;
+    totalSurplusMinutes += surplusMinutes;
+    totalDeficitMinutes += deficitMinutes;
+    totalExpectedMinutes += standardMinutes;
+    totalWorkMinutes += workMinutes;
+    totalPublicOutMinutes += publicOutMinutes;
+    totalBusinessTripMinutes += businessTripMinutes;
+    totalLeaveMinutes += leaveMinutes;
+    totalOvertimeMinutes += overtimeMinutes;
+    if (workMinutes > 0) workDays++;
+    if (publicOutMinutes > 0) publicOutDays++;
+    if (businessTripMinutes > 0) businessTripDays++;
+    if (leaveMinutes > 0) leaveDays++;
+    if (overtimeMinutes > 0) totalOvertimeDays++;
+    if (holidayEve) holidayEveDays.push({ date: record.date, name: holidayEve });
+    dailyDetails.push({
+      ...record, rawWorkHours: record.workHours, systemWorkHours, dailyStandard, holidayEve, restDayLabel, workedMinutes, surplusMinutes, deficitMinutes, overtimeMinutes, reportedMinutes,
+      systemWorkHoursMinutes,
+      fullDayFieldWorkLabel,
+      expectedFieldWorkOmission,
+      systemAbsenceMinutes,
+      systemAbsenceRawText: record.systemAbsenceRawText || '',
+      systemWorkHoursRawText: record.systemWorkHoursRawText != null ? record.systemWorkHoursRawText : String(record.workHours ?? ''),
+      hasSystemWorkHoursValue,
+      workHoursDifferenceMinutes,
+      absenceDifferenceMinutes,
+      dailyTotal: toHours(workedMinutes),
+      workHours: toHours(workMinutes),
+      publicOutHours: toHours(publicOutMinutes),
+      businessTripHours: toHours(businessTripMinutes),
+      leaveHours: toHours(leaveMinutes),
+      overtimeHours: toHours(overtimeMinutes),
+      surplus: toHours(surplusMinutes),
+      deficit: toHours(deficitMinutes)
+    });
   });
 
   dailyDetails.sort((a, b) => b.date.localeCompare(a.date));
@@ -3149,11 +3321,11 @@ async function executeAttendanceStats(config) {
   const grandTotalMinutes = dailyDetails.reduce((sum, record) => sum + record.workedMinutes, 0);
   const grandTotalHours = grandTotalMinutes / 60;
   const avgHours = totalActiveDays > 0 ? grandTotalHours / totalActiveDays : 0;
-  totalDeficitMinutes = dailyDetails.reduce((sum, record) => sum + record.deficitMinutes, 0);
-  const netSurplusMinutes = totalSurplusMinutes - totalClockDeficitMinutes;
+  // 净富余 = 总富余 − 总缺勤（缺勤已含午休档截断），三者同源、可对账
+  const netSurplusMinutes = totalSurplusMinutes - totalDeficitMinutes;
   const netSurplus = toHours(netSurplusMinutes);
   const totalSurplus = toHours(totalSurplusMinutes);
-  const totalDeficit = toHours(totalClockDeficitMinutes);
+  const totalDeficit = toHours(totalDeficitMinutes);
   const totalExpectedHours = totalExpectedMinutes / 60;
   const parsedLeaveHours = uniqueRecords.reduce((sum, r) => sum + (r.leaveHours || 0), 0);
 
@@ -3161,13 +3333,7 @@ async function executeAttendanceStats(config) {
     todayFirstCard: todayInTargetRange
       ? (todayRecord && todayRecord.firstCard ? todayRecord.firstCard : '--')
       : null,
-    todayFirstCardInfo: todayInTargetRange
-      ? buildFirstCardInfo(
-          todayRecord && todayRecord.firstCard,
-          todayRecord && todayRecord.publicOutTime,
-          todayRecord && todayRecord.businessTripTime
-        )
-      : null,
+    todayFirstCardInfo: todayInTargetRange ? buildFirstCardInfo(todayRecord || {}) : null,
     todayLastCard: todayInTargetRange
       ? (todayRecord && todayRecord.lastCard ? todayRecord.lastCard : '--')
       : null,
@@ -3198,7 +3364,7 @@ async function executeAttendanceStats(config) {
       grandTotalHours: grandTotalHours.toFixed(2), avgHoursPerDay: avgHours.toFixed(2),
       expectedHours: totalExpectedHours.toFixed(2), totalSurplus: totalSurplus.toFixed(2),
       totalDeficit: totalDeficit.toFixed(2), netSurplus: netSurplus.toFixed(2),
-      totalSurplusMinutes, totalDeficitMinutes, totalClockDeficitMinutes, netSurplusMinutes,
+      totalSurplusMinutes, totalDeficitMinutes, netSurplusMinutes,
       totalOvertimeMinutes, totalExpectedMinutes, grandTotalMinutes, holidayEveDays
     },
     records: dailyDetails
