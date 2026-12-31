@@ -1872,7 +1872,7 @@ async function runExtensionUpdate() {
     } catch (error) {
       console.warn('[更新] 记录更新版本失败:', error);
     }
-    UPDATE_STATE.doneDismissTimer = setTimeout(() => api.reloadExtension(), 1800);
+    UPDATE_STATE.doneDismissTimer = setTimeout(() => api.reloadExtension(), 600);
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
     UPDATE_STATE.hasUpdate = false;

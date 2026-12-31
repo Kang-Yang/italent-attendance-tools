@@ -11,8 +11,12 @@
   const HANDLE_STORE = 'dir-handle';
   const HANDLE_KEY = 'extension-dir';
   const FETCH_TIMEOUT_MS = 30000;
-  // 检查更新时，首个镜像返回后再多等一会收集其他镜像的版本，避免个别节点慢/挂起拖住整次检查
-  const LATEST_GRACE_MS = 4000;
+  // 版本清单很小，单独用更短超时，避免全部镜像无响应时长时间停在“检查更新中”
+  const LATEST_TIMEOUT_MS = 8000;
+  // 检查更新时，首个镜像返回后再短暂收集其他镜像的版本，避免个别节点慢/挂起拖住整次检查
+  const LATEST_GRACE_MS = 1200;
+  // 写回文件时的并发上限，减少 File System Access API 串行往返耗时
+  const WRITE_CONCURRENCY = 4;
   const MAX_PACKAGE_BYTES = 25 * 1024 * 1024;
   const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
   const MAX_ZIP_ENTRIES = 2000;
@@ -37,6 +41,21 @@
     const override = global.__ITALENT_UPDATER_TEST__;
     const value = override && Number(override.fetchTimeoutMs);
     return Number.isFinite(value) && value > 0 ? value : FETCH_TIMEOUT_MS;
+  }
+
+  function latestTimeoutMs() {
+    const override = global.__ITALENT_UPDATER_TEST__;
+    const value = override && Number(override.latestTimeoutMs);
+    if (Number.isFinite(value) && value > 0) return value;
+    const fallback = override && Number(override.fetchTimeoutMs);
+    if (Number.isFinite(fallback) && fallback > 0) return fallback;
+    return LATEST_TIMEOUT_MS;
+  }
+
+  function latestGraceMs() {
+    const override = global.__ITALENT_UPDATER_TEST__;
+    const value = override && Number(override.latestGraceMs);
+    return Number.isFinite(value) && value >= 0 ? value : LATEST_GRACE_MS;
   }
 
   function compareVersions(a, b) {
@@ -97,13 +116,15 @@
   async function fetchAllMirrors(path, asArrayBuffer, onProgress) {
     const mirrors = effectiveMirrors();
     const errors = [];
+    const controllers = [];
     const pending = mirrors.map(async host => {
       const url = mirrorUrl(host, path);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      if (controller) controllers.push(controller);
       let timer = null;
       try {
         if (controller) {
-          timer = setTimeout(() => controller.abort(), fetchTimeoutMs());
+          timer = setTimeout(() => controller.abort(), asArrayBuffer ? fetchTimeoutMs() : latestTimeoutMs());
         }
         const options = { cache: 'no-store' };
         if (controller) options.signal = controller.signal;
@@ -124,7 +145,11 @@
         if (timer) clearTimeout(timer);
       }
     });
-    const results = await collectMirrorResults(pending);
+    const results = await collectMirrorResults(pending, latestGraceMs(), () => {
+      controllers.forEach(controller => {
+        try { controller.abort(); } catch (error) { /* 忽略取消异常 */ }
+      });
+    });
     const found = results.filter(Boolean);
     if (found.length === 0) {
       throw new Error(`更新源不可用（${errors.join('；')}）`);
@@ -132,7 +157,7 @@
     return found;
   }
 
-  function collectMirrorResults(pending) {
+  function collectMirrorResults(pending, graceMs, onFinish) {
     return new Promise(resolve => {
       const results = new Array(pending.length).fill(null);
       let remaining = pending.length;
@@ -143,6 +168,7 @@
         settled = true;
         if (graceTimer) clearTimeout(graceTimer);
         graceTimer = null;
+        if (typeof onFinish === 'function') onFinish();
         resolve(results);
       };
       pending.forEach((request, index) => {
@@ -152,7 +178,7 @@
           if (remaining === 0) {
             finish();
           } else if (!graceTimer && results.some(Boolean)) {
-            graceTimer = setTimeout(finish, LATEST_GRACE_MS);
+            graceTimer = setTimeout(finish, graceMs);
           }
         });
       });
@@ -508,17 +534,43 @@
         if (existed) {
           const file = await fileHandle.getFile();
           record.backup = await file.arrayBuffer();
+          // 内容完全一致的文件（如 vendor/fflate.js、图标）跳过写入，减少磁盘往返
+          record.unchanged = record.backup.byteLength === entry.bytes.byteLength &&
+            new Uint8Array(record.backup).every((value, index) => value === entry.bytes[index]);
         }
       }
 
-      for (const record of records) {
-        const handle = await record.target.getFileHandle(record.name, { create: true });
-        const writable = await handle.createWritable();
-        await writable.write(record.entry.bytes);
-        await writable.close();
-        done += 1;
-        if (onProgress) onProgress(done, entries.length);
-      }
+      let cursor = 0;
+      let firstError = null;
+      const workers = new Array(Math.min(WRITE_CONCURRENCY, records.length)).fill(null).map(async () => {
+        for (;;) {
+          if (firstError) return;
+          const index = cursor;
+          cursor += 1;
+          if (index >= records.length) return;
+          const record = records[index];
+          try {
+            if (record.unchanged) {
+              done += 1;
+              if (onProgress) onProgress(done, entries.length);
+              continue;
+            }
+            const handle = record.existed
+              ? await record.target.getFileHandle(record.name)
+              : await record.target.getFileHandle(record.name, { create: true });
+            const writable = await handle.createWritable();
+            await writable.write(record.entry.bytes);
+            await writable.close();
+            done += 1;
+            if (onProgress) onProgress(done, entries.length);
+          } catch (error) {
+            if (!firstError) firstError = error;
+            return;
+          }
+        }
+      });
+      await Promise.all(workers.map(worker => worker.catch(error => error)));
+      if (firstError) throw firstError;
     } catch (error) {
       await rollbackWrites(records, createdDirs);
       throw error;
@@ -530,9 +582,21 @@
     const path = normalizePackagePath(manifest.packageUrl || `release/italent-attendance-tools-v${manifest.version}.zip`);
     const expected = String(manifest.sha256).toLowerCase();
     const errors = [];
-    for (const host of effectiveMirrors()) {
+    const controllers = [];
+    let maxPercent = -1;
+    const reportDownloadProgress = (percent, received, total) => {
+      // 多镜像同时下载时只让进度前进，避免不同镜像的回调把进度条来回拉
+      if (typeof percent === 'number' && percent >= 0 && percent > maxPercent) {
+        maxPercent = percent;
+        if (onProgress) onProgress(percent, received, total);
+      } else if (percent === -1 && maxPercent < 0 && onProgress) {
+        onProgress(percent, received, total);
+      }
+    };
+    const attempts = effectiveMirrors().map(async host => {
       const url = mirrorUrl(host, path);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      if (controller) controllers.push(controller);
       let timer = null;
       try {
         if (controller) {
@@ -543,22 +607,34 @@
         const response = await fetch(url, options);
         if (!response.ok) {
           errors.push(`${host}: HTTP ${response.status}`);
-          continue;
+          return null;
         }
-        const buffer = await readResponseBuffer(response, onProgress);
+        const buffer = await readResponseBuffer(response, reportDownloadProgress);
         const actual = await sha256Hex(buffer);
-        if (actual === expected) return buffer;
-        // 单个镜像可能缓存了旧字节，换下一个镜像再试
-        errors.push(`${host}: SHA-256 不匹配`);
+        if (actual !== expected) {
+          // 单个镜像可能缓存了旧字节，其他镜像仍在校验中
+          errors.push(`${host}: SHA-256 不匹配`);
+          return null;
+        }
+        controllers.forEach(other => {
+          if (other !== controller) {
+            try { other.abort(); } catch (error) { /* 忽略取消异常 */ }
+          }
+        });
+        return buffer;
       } catch (error) {
         const reason = error && error.name === 'AbortError'
           ? '请求超时'
           : error && error.message ? error.message : error;
         errors.push(`${host}: ${reason}`);
+        return null;
       } finally {
         if (timer) clearTimeout(timer);
       }
-    }
+    });
+    const results = await Promise.all(attempts);
+    const succeeded = results.find(Boolean);
+    if (succeeded) return succeeded;
     if (errors.length > 0 && errors.every(detail => /SHA-256 不匹配/.test(detail))) {
       throw new Error('更新包校验失败，已取消更新');
     }

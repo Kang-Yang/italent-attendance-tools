@@ -50,6 +50,8 @@ async function expectReject(promise, pattern, message) {
 function createFakeFS(options = {}) {
   const ctx = {
     writes: [],
+    activeWrites: 0,
+    maxActiveWrites: 0,
     failOnWrite: options.failOnWrite || 0,
     writeFailure: options.writeFailure || new Error('模拟写入失败')
   };
@@ -87,6 +89,15 @@ function createFakeFS(options = {}) {
             return {
               async write(data) {
                 ctx.writes.push(filePath);
+                ctx.activeWrites += 1;
+                if (ctx.activeWrites > ctx.maxActiveWrites) ctx.maxActiveWrites = ctx.activeWrites;
+                try {
+                  if (options.writeDelayMs) {
+                    await new Promise(resolve => setTimeout(resolve, options.writeDelayMs));
+                  }
+                } finally {
+                  ctx.activeWrites -= 1;
+                }
                 if (ctx.failOnWrite && ctx.writes.length === ctx.failOnWrite) {
                   throw ctx.writeFailure;
                 }
@@ -198,7 +209,8 @@ function makeFetch(zip, latest, options = {}) {
   const calls = [];
   const wrapped = (url, init) => {
     calls.push(url);
-    if (options.hangHost && url.includes(options.hangHost)) {
+    const hangHosts = options.hangHosts || (options.hangHost ? [options.hangHost] : []);
+    if (hangHosts.some(host => url.includes(host))) {
       return new Promise((_, reject) => {
         const signal = init && init.signal;
         if (!signal) return;
@@ -221,12 +233,28 @@ function makeFetch(zip, latest, options = {}) {
     const zipHost = new URL(url).host;
     const badZipHosts = options.badZipHosts || [];
     const payload = badZipHosts.includes(zipHost) ? buildStoredZip({ 'stale.txt': bytesOf('stale') }) : zip;
-    return Promise.resolve({
+    const zipDelayMs = options.zipDelayMs || 0;
+    const respond = () => ({
       ok: true,
       status: 200,
       async arrayBuffer() { return arrayBufferOf(payload); },
       async json() { throw new Error('不应把 zip 当 json 解析'); }
     });
+    if (zipDelayMs > 0) {
+      return new Promise((resolve, reject) => {
+        const signal = init && init.signal;
+        const timer = setTimeout(() => resolve(respond()), zipDelayMs);
+        if (signal) {
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        }
+      });
+    }
+    return Promise.resolve(respond());
   };
   wrapped.calls = calls;
   return wrapped;
@@ -268,6 +296,17 @@ async function main() {
   const timeoutHosts = timeoutFetch.calls.map(url => new URL(url).host);
   assert(timeoutResult.version === '9.9.9' && timeoutHosts[1] === 'fastly.jsdelivr.net', '超时镜像回退到 fastly');
 
+  // 首个镜像已返回、其他镜像挂起时，只等短暂宽限就结束检查，不再白等完整超时
+  const graceFetch = makeFetch(flatZip, latestFlat, {
+    hangHosts: ['fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'raw.githubusercontent.com']
+  });
+  const { api: apiGrace, sandbox: sbGrace } = loadUpdater({ fetch: graceFetch });
+  sbGrace.__ITALENT_UPDATER_TEST__ = { latestGraceMs: 30, fetchTimeoutMs: 30000 };
+  const graceStart = Date.now();
+  const graceResult = await apiGrace.fetchLatest();
+  const graceCost = Date.now() - graceStart;
+  assert(graceResult.version === '9.9.9' && graceCost < 1000, '挂起镜像不拖住版本检查（' + graceCost + 'ms）');
+
   // 单个镜像缓存旧版本时，应取到其他镜像返回的更高版本
   const laggingFetch = makeFetch(flatZip, latestFlat, {
     latestByHost: { 'cdn.jsdelivr.net': Object.assign({}, latestFlat, { version: '9.0.0' }) }
@@ -300,6 +339,26 @@ async function main() {
   assert(staleZipFs.root.files.get('manifest.json').toString().includes('9.9.9'), '镜像 zip 校验失败后换下一个镜像成功');
   const staleZipHosts = staleZipFetch.calls.map(url => new URL(url).host);
   assert(staleZipHosts.filter(host => host === 'cdn.jsdelivr.net').length === 1, '坏镜像只尝试一次');
+
+  // 首个镜像慢/坏、后续镜像可用时，并行下载不等慢镜像，直接采用校验通过的包
+  const parallelZipFetch = makeFetch(flatZip, latestFlat, {
+    hangHosts: ['cdn.jsdelivr.net', 'fastly.jsdelivr.net'],
+    zipDelayMs: 120
+  });
+  const parallelZipFs = createFakeFS({
+    files: { 'manifest.json': JSON.stringify(extensionManifest('1.0.11')) }
+  });
+  const { api: apiParallelZip, sandbox: sbParallelZip } = loadUpdater({ fetch: parallelZipFetch });
+  sbParallelZip.__ITALENT_UPDATER_TEST__ = { fetchTimeoutMs: 30000 };
+  sbParallelZip.indexedDB = createFakeIndexedDB();
+  sbParallelZip.showDirectoryPicker = async () => parallelZipFs.root;
+  const parallelStart = Date.now();
+  await apiParallelZip.applyUpdate(latestFlat);
+  const parallelCost = Date.now() - parallelStart;
+  assert(parallelZipFs.root.files.get('manifest.json').toString().includes('9.9.9'), '慢镜像挂起时并行下载成功');
+  assert(parallelCost < 1200, '下载不串行等待慢镜像超时（' + parallelCost + 'ms）');
+  const parallelZipHosts = parallelZipFetch.calls.map(url => new URL(url).host);
+  assert(parallelZipHosts.includes('gcore.jsdelivr.net') && parallelZipHosts.includes('raw.githubusercontent.com'), '慢镜像与可用镜像同时发起请求');
 
   // 带顶层目录的 ZIP 应剥离后写回扩展根目录
   const nestedFs = createFakeFS({
@@ -337,6 +396,33 @@ async function main() {
   sbFlat.showDirectoryPicker = async () => flatFs.root;
   await apiFlat.applyUpdate(flatLatest);
   assert(flatFs.root.files.get('manifest.json').toString().includes('9.9.9'), '旧扁平 ZIP 仍可更新');
+
+  // 写入并发有上限：多文件写回比纯串行快，同时不无限并发
+  const manyFiles = {};
+  for (let i = 0; i < 8; i += 1) manyFiles['src/f' + i + '.js'] = bytesOf('// file ' + i);
+  manyFiles['manifest.json'] = bytesOf(JSON.stringify(extensionManifest('9.9.9')));
+  const manyZip = buildStoredZip(manyFiles);
+  const manyLatest = makeLatest(manyZip, '9.9.9');
+  const manyFs = createFakeFS({
+    files: {
+      'manifest.json': JSON.stringify(extensionManifest('1.0.11')),
+      'vendor/same.js': '// same content'
+    },
+    writeDelayMs: 40
+  });
+  const manyFilesWithSame = Object.assign({}, manyFiles, { 'vendor/same.js': bytesOf('// same content') });
+  const manyZipWithSame = buildStoredZip(manyFilesWithSame);
+  const manyLatestWithSame = makeLatest(manyZipWithSame, '9.9.9');
+  const { api: apiMany, sandbox: sbMany } = loadUpdater({ fetch: makeFetch(manyZipWithSame, manyLatestWithSame) });
+  sbMany.indexedDB = createFakeIndexedDB();
+  sbMany.showDirectoryPicker = async () => manyFs.root;
+  const manyStart = Date.now();
+  await apiMany.applyUpdate(manyLatestWithSame);
+  const manyCost = Date.now() - manyStart;
+  assert(manyFs.ctx.maxActiveWrites >= 2 && manyFs.ctx.maxActiveWrites <= 4, '写回有界并发（峰值 ' + manyFs.ctx.maxActiveWrites + '）');
+  assert(manyCost < 9 * 40, '多文件写回快于纯串行（' + manyCost + 'ms）');
+  assert(manyFs.root.dirs.get('src').files.get('f7.js').toString() === '// file 7', '并发写回内容完整');
+  assert(!manyFs.ctx.writes.some(path => path.endsWith('/vendor/same.js')), '内容一致的文件跳过写入');
 
   // 清单校验：缺 SHA-256 / SHA 格式错误 / SHA 不匹配
   const { api: apiCheck, sandbox: sbCheck } = loadUpdater({ fetch: makeFetch(flatZip, latestFlat) });
